@@ -1,10 +1,10 @@
 {
-  "versionCode": 2,
-  "versionName": "0.1.0-alpha.1",
-  "tag": "v0.1.0-alpha.1",
-  "apk": "https://github.com/ignaciojuarez/cofre-android/releases/download/v0.1.0-alpha.1/Cofre-v0.1.0-alpha.1.apk",
-  "size": 51282379,
-  "sha256": "38106292edd165505e8b7f65863dc7ccc153e3815beba58c31c5d9965a41c090",
+  "versionCode": 3,
+  "versionName": "0.1.0-alpha.2",
+  "tag": "v0.1.0-alpha.2",
+  "apk": "https://github.com/ignaciojuarez/cofre-android/releases/download/v0.1.0-alpha.2/Cofre-v0.1.0-alpha.2.apk",
+  "size": 50988376,
+  "sha256": "6f5f4d13796d9f2ecae364c6d4428fc43f3ac3e42f6ad96c5b54ea7488a09e10",
   "minSdk": 28,
-  "notes": "First alpha of Cofre for Android: a controller-first launcher for Minecraft: Java Edition 26.2 with NeoForge, on Vulkan.\nNot yet tested on real hardware: the game may not start. Built for the AYN Odin 3.\nCofre checks for updates once a day; nothing installs until you choose."
+  "notes": "Fixes:\n- Tapping \"Back to Game\" no longer leaves the attack button held.\n- Shared crash reports hide your player name in every file.\n- Smoother screens: network replies no longer load on the main thread.\n- Play uses an instance's latest memory and settings.\n- Opening a second modpack no longer cancels the one installing.\n- Editing an instance's name, group and notes together keeps every change.\n- Instances can't be deleted while their game runs; deleted folders stay deleted.\n- Backups over 2 GB restore, and big packs scan their mods faster.\n- Updating a turned-off mod keeps it off.\n- Sign-in no longer gets stuck, and says so when no web browser is installed."
 }
