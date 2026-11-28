@@ -1,5 +1,7 @@
 package com.ignacio.cofre.kit.curseforge
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.ignacio.cofre.kit.common.Kit
 import com.ignacio.cofre.kit.common.HttpFailure
 import com.ignacio.cofre.kit.common.await
@@ -50,17 +52,15 @@ class CurseForge(
     suspend fun file(modId: Int, fileId: Int): File = Kit.json.decodeFromString<Envelope<File>>(get(endpoint("mods", "$modId", "files", "$fileId"))).data
     suspend fun description(modId: Int): String = Kit.json.decodeFromString<Envelope<String>>(get(endpoint("mods", "$modId", "description"))).data
     suspend fun changelog(modId: Int, fileId: Int): String = Kit.json.decodeFromString<Envelope<String>>(get(endpoint("mods", "$modId", "files", "$fileId", "changelog"))).data
-    suspend fun downloadUrl(modId: Int, fileId: Int, websiteUrl: String): Download {
-        val url = Kit.json.decodeFromString<Envelope<String?>>(get(endpoint("mods", "$modId", "files", "$fileId", "download-url"))).data
-        return url?.takeIf { it.isNotBlank() }?.let { Download.Available(it) } ?: Download.Disabled(websiteUrl)
-    }
     fun download(file: File, websiteUrl: String): Download = file.downloadUrl?.takeIf { it.isNotBlank() }?.let { Download.Available(it) } ?: Download.Disabled(websiteUrl)
     private fun endpoint(vararg segments: String): HttpUrl = baseUrl.newBuilder().apply { segments.forEach { addPathSegment(it) } }.build()
     private suspend fun get(url: HttpUrl): String {
         require(apiKey.isNotBlank()) { "A CurseForge API key is required" }
-        return http.newCall(Request.Builder().url(url).header("x-api-key", apiKey).build()).await().use {
-            if (!it.isSuccessful) throw HttpFailure(it.code)
-            it.body.string()
+        return withContext(Dispatchers.IO) {
+            http.newCall(Request.Builder().url(url).header("x-api-key", apiKey).build()).await().use {
+                if (!it.isSuccessful) throw HttpFailure(it.code)
+                it.body.string()
+            }
         }
     }
 }

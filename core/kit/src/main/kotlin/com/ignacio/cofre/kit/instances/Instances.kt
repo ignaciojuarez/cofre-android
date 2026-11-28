@@ -12,7 +12,9 @@ import java.nio.file.Files
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** cofre.json schema 1: gameDirectory is always relative to InstanceStore.root. */
 @Serializable
@@ -52,6 +54,9 @@ class InstanceStore(val root: File) {
          * they never interleave. Not reentrant: never call something that takes it while holding it.
          */
         fun lock(directory: File): Mutex = locks.getOrPut(directory.canonicalPath) { Mutex() }
+
+        /** Runs [block] holding [directory]'s [lock], from a thread that may block. */
+        fun <T> lockBlocking(directory: File, block: () -> T): T = runBlocking { lock(directory).withLock { block() } }
 
         /** A fresh folder id: [name] as a slug plus a random suffix. */
         fun newID(name: String): String {

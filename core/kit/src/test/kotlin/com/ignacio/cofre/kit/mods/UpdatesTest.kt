@@ -90,13 +90,16 @@ class UpdatesTest {
     @Test fun aLateFailureRestoresTheSnapshot() = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            val a = jar("a-1.jar", "a"); val b = jar("b-1.jar.disabled", "b"); val before = File(root, "cofre-mods.json").readText()
-            File(mods, "b-2.jar.disabled").mkdirs() // turning the new b off collides after the installer committed it
-            serve(server, mapOf(a to version(server, "a"), b to version(server, "b")))
-            val result = ModUpdates.apply(root, ModUpdates.check(root, Modrinth(baseUrl = server.url("/v2/"))))
+            val a = jar("a-1.jar", "a"); val g = jar("g.jar", "g", entry = null); val before = File(root, "cofre-mods.json").readText()
+            serve(server, mapOf(a to version(server, "a"), g to version(server, "g")))
+            val updates = ModUpdates.check(root, Modrinth(baseUrl = server.url("/v2/")))
+            // The index becomes a link: reads follow it, writes refuse it, so identifying g fails outside any one install.
+            val index = File(root, "cofre-mods.json"); val real = File(root, "index-target.json"); assertTrue(index.renameTo(real))
+            java.nio.file.Files.createSymbolicLink(index.toPath(), real.toPath())
+            val result = ModUpdates.apply(root, updates)
             assertTrue(result.updated.isEmpty()); assertEquals(2, result.failed.size)
-            assertEquals(listOf("a-1.jar", "b-1.jar.disabled", "b-2.jar.disabled"), mods.list()!!.sorted()); assertTrue(File(mods, "b-2.jar.disabled").isDirectory)
-            assertEquals(before, File(root, "cofre-mods.json").readText()); assertContentEquals(modJar("a"), File(mods, "a-1.jar").readBytes())
+            assertEquals(listOf("a-1.jar", "g.jar"), mods.list()!!.sorted())
+            assertFalse(java.nio.file.Files.isSymbolicLink(index.toPath())); assertEquals(before, index.readText()); assertContentEquals(modJar("a"), File(mods, "a-1.jar").readBytes())
         }
     }
 

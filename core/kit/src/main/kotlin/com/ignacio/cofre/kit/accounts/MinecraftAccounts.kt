@@ -1,5 +1,7 @@
 package com.ignacio.cofre.kit.accounts
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.ignacio.cofre.kit.common.Kit
 import com.ignacio.cofre.kit.common.await
 import kotlinx.serialization.SerialName
@@ -130,23 +132,25 @@ class MinecraftAccounts(
             if (body != null) post(body)
             if (bearer != null) header("Authorization", "Bearer $bearer")
         }.build()
-        return http.newCall(request).await().use {
-            val text = it.body.string()
-            if (!it.isSuccessful) {
-                if (it.code == 403 && stage in setOf("Minecraft", "Entitlements", "Profile")) throw AccountError.AppNotApproved
-                if (it.code == 404 && stage == "Profile") throw AccountError.NoMinecraft
-                if (stage == "XSTS" || stage == "Xbox") {
-                    val code = runCatching { Kit.json.parseToJsonElement(text).jsonObject["XErr"]?.jsonPrimitive?.longOrNull }.getOrNull()
-                    when (code) {
-                        2148916233L -> throw AccountError.NoXboxAccount
-                        2148916238L -> throw AccountError.ChildAccount
-                        else -> if (code != null) throw AccountError.XboxDenied(code)
+        return withContext(Dispatchers.IO) {
+            http.newCall(request).await().use {
+                val text = it.body.string()
+                if (!it.isSuccessful) {
+                    if (it.code == 403 && stage in setOf("Minecraft", "Entitlements", "Profile")) throw AccountError.AppNotApproved
+                    if (it.code == 404 && stage == "Profile") throw AccountError.NoMinecraft
+                    if (stage == "XSTS" || stage == "Xbox") {
+                        val code = runCatching { Kit.json.parseToJsonElement(text).jsonObject["XErr"]?.jsonPrimitive?.longOrNull }.getOrNull()
+                        when (code) {
+                            2148916233L -> throw AccountError.NoXboxAccount
+                            2148916238L -> throw AccountError.ChildAccount
+                            else -> if (code != null) throw AccountError.XboxDenied(code)
+                        }
                     }
+                    // Never put provider response bodies (which may contain credentials) in exceptions.
+                    throw AccountError.Http(stage, it.code)
                 }
-                // Never put provider response bodies (which may contain credentials) in exceptions.
-                throw AccountError.Http(stage, it.code)
+                text
             }
-            text
         }
     }
     companion object { const val SCOPE = "XboxLive.signin offline_access" }

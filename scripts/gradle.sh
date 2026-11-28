@@ -14,7 +14,8 @@ until mkdir "$LOCK" 2>/dev/null; do
   owner=$(cat "$LOCK/pid" 2>/dev/null || true)
   if { [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; } ||
      { [ -z "$owner" ] && [ -n "$(find "$LOCK" -maxdepth 0 -mmin +45 2>/dev/null)" ]; }; then
-    rm -rf "$LOCK"
+    # Only if it's still that owner's: another waiter may have just cleared it and taken it.
+    [ "$(cat "$LOCK/pid" 2>/dev/null || true)" = "$owner" ] && rm -rf "$LOCK"
     continue
   fi
   [ $((waited % 60)) -eq 0 ] && echo "gradle.sh: waiting for another build ($LOCK${owner:+, pid $owner})" >&2

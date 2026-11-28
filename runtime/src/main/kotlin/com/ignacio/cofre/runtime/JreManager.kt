@@ -31,8 +31,6 @@ class JreManager(private val context: Context) {
 
     fun installedVersion(): String? = installedStamp(home)
 
-    fun isInstalled(): Boolean = bundledVersion()?.let { it == installedVersion() } ?: false
-
     /**
      * Installs the bundled JRE unless it's already there; returns [home]. Blocking: takes seconds. One at a time: a
      * cancelled launch's unpack keeps running, and a second one would share its staging folder.

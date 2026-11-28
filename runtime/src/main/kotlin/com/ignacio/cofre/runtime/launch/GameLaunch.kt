@@ -2,12 +2,12 @@ package com.ignacio.cofre.runtime.launch
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
+import android.content.pm.ApplicationInfo
 import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.ignacio.cofre.kit.logs.ExitReason
 import com.ignacio.cofre.kit.logs.GameExitReport
-import com.ignacio.cofre.kit.common.FileOps
 import com.ignacio.cofre.kit.options.FMLConfig
 import com.ignacio.cofre.kit.options.GameOptions
 import com.ignacio.cofre.kit.options.JavaHeap
@@ -49,7 +49,9 @@ class GameLaunch(private val context: Context, val files: GameFiles = GameFiles(
         val exitFile = File(runs, "${gameDir.name}.exit.json")
         val spec = LaunchArgs.spec(version, files, gameDir, account, javaHome.path, heapMB, exitFile, extraJvmArgs, extraGameArgs)
         prepareGameDir(gameDir, LaunchArgs.isNeoForge(version))
-        FileOps.delete(File(gameDir, ".cofre")) // where older builds kept the spec, token included
+        // Where older builds kept the spec, token included. Only those files: an instance with no mod folder keeps its
+        // snapshots in .cofre too.
+        listOf("launch.json", "exit.json").forEach { File(gameDir, ".cofre/$it").delete() }
         // Native crash reports and heap dumps hold the command line or memory, token included: older builds left them in the instance.
         listOf(gameDir, runs).flatMap { it.listFiles { f -> f.name.startsWith("hs_err_pid") || f.name.endsWith(".hprof") }.orEmpty().toList() }.forEach { it.delete() }
         val file = File(runs, "${gameDir.name}.json")
@@ -77,7 +79,9 @@ class GameLaunch(private val context: Context, val files: GameFiles = GameFiles(
         val killedAs = if (record == null) exitInfo(since)?.let(::killedAs) else null
         val report = GameExitReport.diagnose(record?.code ?: KILLED, crash?.readText(), log, gameDir.name, killedAs = killedAs)
         return GameExit(record, report).also {
-            Log.i(TAG, "[Cofre] diagnosis code=${record?.code} killedAs=$killedAs reason=${it.report.reason} ${it.summary}")
+            // The summary's clue is a raw game-log line (a server address, chat): only debuggable builds log it.
+            val summary = if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) " ${it.summary}" else ""
+            Log.i(TAG, "[Cofre] diagnosis code=${record?.code} killedAs=$killedAs reason=${it.report.reason}$summary")
         }
     }
 

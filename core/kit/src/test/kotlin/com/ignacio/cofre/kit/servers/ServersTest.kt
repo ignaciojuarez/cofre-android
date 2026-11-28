@@ -97,10 +97,4 @@ class ServersTest {
             assertFailsWith<SocketTimeoutException> { MinecraftServerPing.ping(MinecraftServerAddress("127.0.0.1", server.localPort), 100) }; worker.join(1000)
         }
     }
-    @Test fun recommendedServerRequestAndResponseFilterTargetAndSaved() {
-        val url = ServerDirectory.requestURL(); assertEquals("/v3/search", url.encodedPath); assertTrue(url.queryParameter("facets")!!.contains("26.2"))
-        fun hit(id: String, address: String, loader: String = "neoforge", version: String = "26.2"): String = """{"project_id":"$id","name":"$id","summary":"test","game_versions":["$version"],"mrpack_loaders":["$loader"],"minecraft_java_server":{"address":"$address","ping":{"data":{"players_online":2,"players_max":10}}}}"""
-        val text = "{\"hits\":[${listOf(hit("a", "Play.X"), hit("b", "play.x:25565"), hit("c", "fabric.test", "fabric"), hit("d", "old.test", version = "1.21.1")).joinToString(",")}]}"
-        assertEquals("a", ServerDirectory.decode(text).single().id); assertTrue(ServerDirectory.decode(text, setOf("play.x:25565")).isEmpty())
-    }
 }

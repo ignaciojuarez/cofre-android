@@ -18,3 +18,10 @@ secrets.properties
 artifacts/
 # macOS
 .DS_Store
+# Local secrets and editor state
+.env*
+*.pem
+*.key
+*.p12
+*.pfx
+.vscode/

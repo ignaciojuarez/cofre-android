@@ -105,7 +105,8 @@ object FileOps {
 object Zip {
     const val MAX_ENTRY_BYTES: Long = 1L shl 30
     const val MAX_TOTAL_BYTES: Long = 8L shl 30
-    const val MAX_ARCHIVE_BYTES: Long = 2L shl 30
+    /** What [write] can produce ([MAX_TOTAL_BYTES] plus headers), so Cofre can read back every backup and export it made. */
+    const val MAX_ARCHIVE_BYTES: Long = MAX_TOTAL_BYTES + (1L shl 30)
     const val MAX_ENTRIES: Int = 100_000
     data class Entry(val path: String, val size: Long, val directory: Boolean)
 

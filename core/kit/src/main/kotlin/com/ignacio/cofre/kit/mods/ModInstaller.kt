@@ -236,9 +236,12 @@ class ModInstaller(
                 for (item in old) {
                     move(File(folder, item.file), File(backup, "${undo.size}-${item.file}")); entries.remove(ModIndex.key(item.file))
                 }
-                move(file, File(folder, file.name))
+                // A new version of a turned-off mod stays off; dependencies that need turning on are in turningOn.
+                val off = project == rootId && old.isNotEmpty() && old.all { it.file.endsWith(".disabled") }
+                val placed = File(folder, if (off) "${file.name}.disabled" else file.name)
+                move(file, placed)
                 entries[file.name] = ModIndex.Entry(project, candidate.versionId, candidate.source, candidate.channel,
-                    project == rootId || old.any { it.installedDirectly }, candidate.sha1 ?: Hashes.sha1(File(folder, file.name)))
+                    project == rootId || old.any { it.installedDirectly }, candidate.sha1 ?: Hashes.sha1(placed))
             }
             for (mod in turningOn) {
                 val from = File(folder, mod.file)

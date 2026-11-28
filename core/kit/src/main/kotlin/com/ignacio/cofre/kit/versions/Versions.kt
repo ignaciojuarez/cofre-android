@@ -1,5 +1,7 @@
 package com.ignacio.cofre.kit.versions
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.ignacio.cofre.kit.common.Kit
 import com.ignacio.cofre.kit.common.Target
 import com.ignacio.cofre.kit.common.HttpFailure
@@ -27,9 +29,11 @@ class Versions(private val http: OkHttpClient = Kit.http) {
         return visit(version)
     }
     suspend fun neoForgeVersions(): List<NeoForgeVersion> = NeoForgeVersion.parseMetadata(get(NeoForgeVersion.METADATA_URL))
-    private suspend fun get(url: String): String = http.newCall(Request.Builder().url(url).build()).await().use {
-        if (!it.isSuccessful) throw HttpFailure(it.code)
-        it.body.string()
+    private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
+        http.newCall(Request.Builder().url(url).build()).await().use {
+            if (!it.isSuccessful) throw HttpFailure(it.code)
+            it.body.string()
+        }
     }
 }
 

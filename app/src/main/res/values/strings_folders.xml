@@ -11,7 +11,10 @@
     <!-- Mod folders overview, detail and sheets. -->
     <string name="folders_new">+ New folder</string>
     <string name="folders_new_short">New folder</string>
-    <string name="folders_total">%1$d folders · %2$s</string>
+    <plurals name="folders_total">
+        <item quantity="one">%1$d folder · %2$s</item>
+        <item quantity="other">%1$d folders · %2$s</item>
+    </plurals>
     <string name="folders_loading">Loading…</string>
     <string name="folders_none">No mod folders yet</string>
     <string name="folders_none_message">Folders hold mods, resource packs and shader packs. Instances link to one.</string>

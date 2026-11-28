@@ -65,7 +65,7 @@ python3 scripts/release.py publish ~/CofreReleases/0.1.0-alpha.1
 ```
 
 **`build`** publishes nothing. It:
-1. Requires a clean checkout whose HEAD is `origin/main` (after a fetch), a new output directory outside the repo, and a `--code` above the public feed's.
+1. Requires a clean checkout whose HEAD is `origin/main` (after a fetch), a new output directory outside the repo, and a `--code` above the public feed's, every feed ever on `main` and every release tag's (`versionCode N` in its message).
 2. Runs `scripts/gradle.sh :app:assembleRelease` with the version as Gradle properties and the key from the Keychain as `COFRE_KEYSTORE`/`COFRE_KEYSTORE_PASSWORD` (no configuration cache, so the password isn't kept under `.gradle/`).
 3. Copies the APK to `Cofre-v<version>.apk`, then verifies it:
    - `apksigner`: one signer, the certificate in `updates/signing-certificate.txt`;
@@ -78,8 +78,8 @@ python3 scripts/release.py publish ~/CofreReleases/0.1.0-alpha.1
 
 **`publish`**:
 1. Re-checks the checksums, and that HEAD is still the build's commit and `origin/main`.
-2. Refuses if the tag or release exists, or if the public feed moved past `--code`.
-3. Tags the commit `v<version>`, pushes the tag, and runs `gh release create --verify-tag` with the APK and `SHA256SUMS`. Versions with a `-` part are marked pre-release.
+2. Refuses if the tag or release exists, or if the feed or a tag already used `--code`.
+3. Tags the commit `v<version>` (annotated: `versionCode N`), pushes the tag, and runs `gh release create --verify-tag` with the APK and `SHA256SUMS`. Versions with a `-` part are marked pre-release.
 4. Downloads the public APK again and checks its size and SHA-256.
 5. Only then copies `latest.json` to `updates/latest.json`, commits it alone (`[FEATURE] Offer Cofre <version> to installed apps`) and pushes it to `main`.
 

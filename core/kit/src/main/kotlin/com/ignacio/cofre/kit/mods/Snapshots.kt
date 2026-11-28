@@ -195,7 +195,7 @@ object Snapshots {
     }
 
     /** sha1s of live `mods/` files, reused while a file keeps its size, mtime and inode (Cofre replaces jars, never edits them). */
-    private class HashCache(dir: File) {
+    internal class HashCache(dir: File) {
         private val file = File(root(dir), HASHES)
         private val old = runCatching { Kit.json.decodeFromString<Map<String, Hashed>>(file.readText()) }.getOrDefault(emptyMap())
         private val now = mutableMapOf<String, Hashed>()

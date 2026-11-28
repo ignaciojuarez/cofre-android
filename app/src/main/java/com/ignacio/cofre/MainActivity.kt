@@ -66,7 +66,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        intent = contentPacksOnly(intent)
+        // Recreated (process death, a config change), Android hands back the first intent: a pack already imported.
+        intent = if (savedInstanceState != null) Intent(Intent.ACTION_MAIN) else contentPacksOnly(intent)
         setContent { CofreRoot(graph) }
         // Immersive is optional: hide the system bars (a swipe shows them for a moment) while it's on.
         lifecycleScope.launch {
@@ -176,9 +177,10 @@ fun CofreRoot(
     }
 }
 
-/** Start: plays the current instance from Play; from anywhere else it goes to Play first. */
+/** Start: plays the current instance from Play; from anywhere else it goes to Play first. Game stopped has its own Play again. */
 private fun start(graph: AppGraph) {
     val active = graph.library.active
+    if (graph.launcher.stopped != null) return
     if (graph.nav.section == ShellSection.Play && active != null && graph.settings.value.setupDone && graph.launcher.run == null) {
         graph.launcher.play(active)
     } else {

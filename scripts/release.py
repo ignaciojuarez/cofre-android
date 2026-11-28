@@ -84,12 +84,24 @@ def feed_json(feed):
     return json.dumps(check_feed(feed), indent=2, ensure_ascii=False) + '\n'
 
 
-def check_newer(code, public):
-    """`public` is the feed installed apps read today, or None before the first release."""
+def check_newer(code, public, shipped=()):
+    """`public` is the feed installed apps read today, or None before the first release.
+    `shipped` holds every code used before: past feeds and release tags, even ones the feed never offered."""
     if code < 1:
         raise ValueError('--code must be a positive integer')
     if public is not None and code <= check_feed(public)['versionCode']:
         raise ValueError(f'--code must be greater than {public["versionCode"]}, the published {public["versionName"]}')
+    if shipped and code <= max(shipped):
+        raise ValueError(f'--code must be greater than {max(shipped)}, already used by a release')
+
+
+def tag_message(code):
+    return f'versionCode {code}'
+
+
+def tag_codes(messages):
+    """Codes in release tag messages (`tag_message`)."""
+    return [int(code) for code in re.findall(r'^versionCode (\d+)$', messages, re.M)]
 
 
 def sums_line(name, sha256):
@@ -210,6 +222,17 @@ def public_feed():
         raise
 
 
+def shipped_codes():
+    """Every versionCode origin/main's feed ever offered, plus those recorded in release tags."""
+    git('fetch', '--quiet', '--tags', 'origin')
+    codes = []
+    for revision in git('log', '--format=%H', 'origin/main', '--', FEED).split():
+        shown = subprocess.run(['git', 'show', f'{revision}:{FEED}'], cwd=ROOT, capture_output=True, text=True)
+        if shown.returncode == 0:
+            codes.append(json.loads(shown.stdout)['versionCode'])
+    return codes + tag_codes(git('for-each-ref', 'refs/tags/v*', '--format=%(contents)'))
+
+
 def pinned_natives():
     tag = re.search(r'^cofre\.natives=(\S+)$', (ROOT / 'gradle.properties').read_text(), re.M)[1]
     natives = ROOT / '.work/natives' / tag
@@ -280,7 +303,7 @@ def build(args):
         raise ValueError('Choose a new --output directory outside the repository')
     certificate = read_certificate(args.certificate.read_text())
     revision = source_revision(args.allow_dirty)
-    check_newer(args.code, public_feed())
+    check_newer(args.code, public_feed(), shipped_codes())
     pinned_natives()
     keystore, password = args.keystore.expanduser().resolve(), keystore_password()
     if keystore_certificate(keystore, password) != certificate:
@@ -343,14 +366,14 @@ def publish(args):
         raise ValueError(f'{apk.name} no longer matches its checksums: build again')
     if source_revision() != release['revision']:
         raise ValueError(f'Publish from the commit it was built from ({release["revision"][:12]}), still origin/main')
-    check_newer(feed['versionCode'], public_feed())
+    check_newer(feed['versionCode'], public_feed(), shipped_codes())
     run('gh', 'auth', 'status', capture=True)
     if (succeeds('git', 'rev-parse', '-q', '--verify', f'refs/tags/{tag}')
             or git('ls-remote', '--tags', 'origin', f'refs/tags/{tag}')
             or succeeds('gh', 'release', 'view', tag, '--repo', REPO)):
         raise ValueError(f'{tag} already exists. Releases are never replaced: use a new version and code')
     # Immutable from here on: a tag at the built commit, then a release with the APK and its checksum.
-    run('git', 'tag', tag, release['revision'])
+    run('git', 'tag', '-a', tag, '-m', tag_message(release['versionCode']), release['revision'])
     try:
         run('git', 'push', 'origin', f'refs/tags/{tag}')
     except subprocess.CalledProcessError:

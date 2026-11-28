@@ -47,7 +47,6 @@ dependencies {
     api(platform(libs.compose.bom))
     api(libs.compose.foundation)
     api(libs.compose.ui)
-    api(libs.compose.ui.tooling.preview)
     // BackHandler and the OnBackPressedDispatcher that controller B drives.
     implementation(libs.androidx.activity.compose)
     debugImplementation(libs.compose.ui.tooling)
@@ -57,7 +56,6 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
-    testImplementation(libs.roborazzi.junit)
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)
 }

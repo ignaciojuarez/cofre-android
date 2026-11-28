@@ -307,8 +307,8 @@ private fun AboutPane(graph: AppGraph) {
     ListSection {
         ValueRow(stringResource(R.string.about_version), "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", {}, chevron = false)
         ValueRow(stringResource(R.string.about_target), "Minecraft 26.2 · NeoForge · Vulkan", {}, chevron = false)
-        ValueRow(stringResource(R.string.about_source), "GitHub", { uri.openUri("https://github.com/ignaciojuarez/cofre-android") }, accent = true)
-        ValueRow(stringResource(R.string.about_author), "Ignacio Juarez", { uri.openUri("https://github.com/ignaciojuarez") })
+        ValueRow(stringResource(R.string.about_source), "GitHub", { runCatching { uri.openUri("https://github.com/ignaciojuarez/cofre-android") } }, accent = true)
+        ValueRow(stringResource(R.string.about_author), "Ignacio Juarez", { runCatching { uri.openUri("https://github.com/ignaciojuarez") } })
     }
     SoftwareUpdate(graph)
     Note(stringResource(R.string.about_note))

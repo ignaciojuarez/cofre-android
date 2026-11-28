@@ -61,19 +61,18 @@ class MetadataTest {
         assertEquals(listOf("cloth_config"), toml.dependencies.filter { it.required }.map { it.id })
         assertEquals("sample", toml.dependencies.first().owner)
     }
-    @Test fun neoForgeReadsLoaderDependenciesIconAndVersion() {
+    @Test fun neoForgeReadsLoaderDependenciesAndVersion() {
         val logo = byteArrayOf(0x50, 0x4e, 0x47)
         val jar = jar(mapOf("META-INF/neoforge.mods.toml" to bountiful().toByteArray(), "logo.png" to logo))
         val metadata = assertNotNull(ModJarMetadata.read(jar))
         assertEquals(listOf("bountiful"), metadata.modIds); assertEquals("Bountiful", metadata.name); assertEquals("8.0.0-beta.2", metadata.version)
         assertEquals(listOf("neoforge", "architectury", "kotlinforforge"), metadata.dependencies.filter { it.required }.map { it.id })
-        assertContentEquals(logo, metadata.icon); assertSame(metadata, ModJarMetadata.read(jar))
+        assertSame(metadata, ModJarMetadata.read(jar))
     }
-    @Test fun fabricReadsDependenciesEnvironmentAndIconMap() {
+    @Test fun fabricReadsDependenciesAndEnvironment() {
         val metadata = assertNotNull(ModJarMetadata.read(jar(mapOf("fabric.mod.json" to """{"id":"sample","name":"Sample","version":"1.2","environment":"client","depends":{"fabric-api":">=0.1"},"breaks":{"bad":"*"},"icon":{"64":"assets/icon.png"}}""".toByteArray(), "assets/icon.png" to byteArrayOf(1, 2))), Loader.Fabric))
         assertEquals(listOf("sample"), metadata.modIds); assertEquals("1.2", metadata.version); assertEquals(ModSide.Client, metadata.side)
         assertEquals("fabric-api", metadata.dependencies.first().id); assertEquals(Relation.Incompatible, metadata.dependencies.last().relation)
-        assertContentEquals(byteArrayOf(1, 2), metadata.icon)
     }
     @Test fun quiltReadsDependenciesAndSide() {
         val metadata = assertNotNull(ModJarMetadata.read(jar(mapOf("quilt.mod.json" to """{"quilt_loader":{"id":"sample","version":"2","metadata":{"name":"Sample"},"depends":[{"id":"qsl","versions":">=1"},{"id":"optional","optional":true}]},"minecraft":{"environment":"client"}}""".toByteArray())), Loader.Quilt))

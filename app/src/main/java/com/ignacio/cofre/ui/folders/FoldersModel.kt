@@ -259,6 +259,8 @@ class FoldersModel(private val graph: AppGraph, private val scope: CoroutineScop
         if (refuseWhileRunning()) return
         edit {
             val folder = store.get(id)
+            // Queued essentials would recreate the folder as one Cofre can't see.
+            graph.downloads.cancelUnder(store.directory(folder))
             val token = InstanceStore.lockBlocking(store.directory(folder)) { store.trash(id) }
             mutable.update { s -> s.copy(undo = ModFolderStore.Deleted(token, folder), undoUsers = users, selected = s.selected.takeIf { it != id }) }
             if (graph.nav.modFolder == id) graph.nav.modFolder = null
@@ -320,7 +322,3 @@ class FoldersModel(private val graph: AppGraph, private val scope: CoroutineScop
 suspend fun snapshotRows(dir: File): List<SnapshotRow> = Snapshots.list(dir).map { snapshot ->
     SnapshotRow(snapshot, runCatching { Snapshots.changedSince(dir, snapshot).count }.getOrDefault(0))
 }
-
-/** Runs [block] holding [dir]'s lock, from a thread that may block. */
-private fun <T> InstanceStore.Companion.lockBlocking(dir: File, block: () -> T): T =
-    kotlinx.coroutines.runBlocking { lock(dir).withLock { block() } }

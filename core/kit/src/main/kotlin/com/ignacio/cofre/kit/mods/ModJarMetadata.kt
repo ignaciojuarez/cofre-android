@@ -138,7 +138,7 @@ class ModsToml(text: String) {
 data class ModJarMetadata(
     val modIds: List<String>, val name: String? = null, val version: String? = null,
     val dependencies: List<JarDependency> = emptyList(), val side: ModSide = ModSide.Both,
-    val modLoader: String? = null, val bundled: List<String> = emptyList(), val icon: ByteArray? = null,
+    val modLoader: String? = null, val bundled: List<String> = emptyList(),
     val loaders: Set<Loader> = setOf(Loader.NeoForge), val nested: List<String> = emptyList(),
 ) {
     /** NeoForge loads it: since 20.5 only `META-INF/neoforge.mods.toml` makes a mod; FML ignores a lone `mods.toml`. */
@@ -146,8 +146,10 @@ data class ModJarMetadata(
     /** The jar's own mod ids, without its bundled libraries'. */
     val own: List<String> get() = modIds.filter { it !in nested }
     companion object {
-        // ponytail: 128 jars; a bigger instance re-reads jars on each listing. Drop the unused icon, then raise it, if that shows.
-        private val cache = linkedMapOf<String, ModJarMetadata>()
+        // Least recently used first: Play's checks and each Installed refresh read every jar of a pack, often 200+.
+        private val cache = object : LinkedHashMap<String, ModJarMetadata>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ModJarMetadata>?) = size > 1024
+        }
         fun read(jar: File, loader: Loader = Loader.NeoForge): ModJarMetadata? {
             val key = "${jar.canonicalPath}|${jar.length()}|${jar.lastModified()}|$loader"
             synchronized(cache) { cache[key] }?.let { return it }
@@ -167,18 +169,14 @@ data class ModJarMetadata(
                     metadata.copy(modIds = (metadata.modIds + extra).distinct(), nested = extra.distinct().filter { it !in metadata.modIds })
                 }
             }.getOrNull() ?: return null
-            synchronized(cache) { cache[key] = found; if (cache.size > 128) cache.remove(cache.keys.first()) }
+            synchronized(cache) { cache[key] = found }
             return found
         }
         private fun parse(loader: Loader, bytes: (String, Int) -> ByteArray?): ModJarMetadata? {
             fun obj(path: String): JsonObject? = bytes(path, 1_000_000)?.let { Kit.json.parseToJsonElement(it.decodeToString()).jsonObject }
             var ids = emptyList<String>(); var name: String? = null; var version: String? = null; var side = ModSide.Both
-            val dependencies = mutableListOf<JarDependency>(); var icon: ByteArray? = null; var modLoader: String? = null
+            val dependencies = mutableListOf<JarDependency>(); var modLoader: String? = null
             val loaders = mutableSetOf<Loader>()
-            fun iconData(element: JsonElement?): ByteArray? {
-                val path = when (element) { is JsonPrimitive -> element.content; is JsonObject -> element["64"]?.jsonPrimitive?.content ?: element.values.firstOrNull()?.jsonPrimitive?.content; else -> null } ?: return null
-                return bytes(path.removePrefix("/"), 2_000_000)
-            }
             val fabric = obj("fabric.mod.json")
             val quiltRoot = if (fabric == null) obj("quilt.mod.json") else null
             val quilt = quiltRoot?.get("quilt_loader")?.jsonObject
@@ -188,10 +186,9 @@ data class ModJarMetadata(
                 for ((key, relation) in listOf("depends" to Relation.Required, "recommends" to Relation.Optional, "suggests" to Relation.Optional, "breaks" to Relation.Incompatible)) {
                     (fabric[key] as? JsonObject)?.toSortedMap()?.forEach { (id, range) -> dependencies += JarDependency(id, relation, if (range is JsonPrimitive) range.content else range.toString()) }
                 }
-                icon = iconData(fabric["icon"])
             } else if (quilt != null) {
                 ids = listOfNotNull(quilt.text("id")); version = quilt.text("version"); val metadata = quilt["metadata"] as? JsonObject
-                name = metadata?.text("name"); side = ModSide.from((quiltRoot["minecraft"] as? JsonObject)?.text("environment")); icon = iconData(metadata?.get("icon"))
+                name = metadata?.text("name"); side = ModSide.from((quiltRoot["minecraft"] as? JsonObject)?.text("environment"))
                 for ((key, relation) in listOf("depends" to Relation.Required, "breaks" to Relation.Incompatible)) {
                     (quilt[key] as? JsonArray)?.forEach { row ->
                         val value = row as? JsonObject ?: return@forEach
@@ -212,12 +209,10 @@ data class ModJarMetadata(
                 if (loader == Loader.NeoForge) dependencies.clear()
                 dependencies += toml.dependencies
                 if (modLoader?.lowercase() == "kotlinforforge") dependencies += JarDependency("kotlinforforge", name = "Kotlin for Forge")
-                val logo = first?.get("logoFile") ?: toml.root["logoFile"]
-                if (logo != null) icon = bytes(logo.removePrefix("/"), 2_000_000) ?: icon
             }
             if (ids.isEmpty()) return null
             val bundled = (obj("META-INF/jarjar/metadata.json")?.get("jars") as? JsonArray)?.mapNotNull { ((it.jsonObject["identifier"] as? JsonObject)?.text("artifact")) }.orEmpty()
-            return ModJarMetadata(ids, name, version, dependencies.distinctBy { listOf(it.id, it.relation, it.side, it.owner) }, side, modLoader, bundled, icon, loaders)
+            return ModJarMetadata(ids, name, version, dependencies.distinctBy { listOf(it.id, it.relation, it.side, it.owner) }, side, modLoader, bundled, loaders)
         }
         private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
         private fun entryBytes(zip: ZipFile, path: String, limit: Int): ByteArray? {

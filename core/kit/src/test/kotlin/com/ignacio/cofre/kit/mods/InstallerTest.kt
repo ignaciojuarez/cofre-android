@@ -155,7 +155,7 @@ class InstallerTest {
             File(mods(), "bundler.jar").writeBytes(jarBytes(mapOf("META-INF/neoforge.mods.toml" to "[[mods]]\nmodId='bundler'".toByteArray(), "META-INF/jarjar/alpha.jar" to modJar("alpha"))))
             server.enqueue(response(bytes))
             ModInstaller(root).install(ModInstallPlan(candidate(server, "P123", bytes).copy(title = "Alpha Mod")))
-            assertEquals(setOf("P123-1.jar", "bundler.jar"), mods().list()!!.toSet())
+            assertEquals(setOf("P123-1.jar.disabled", "bundler.jar"), mods().list()!!.toSet(), "the old copy was off, so the new one is too")
         }
     }
     @Test fun getMissingModsNeverBringsBackAModARuleCallsBroken() = runBlocking {
@@ -193,6 +193,15 @@ class InstallerTest {
             assertEquals(2, entries.size); assertTrue(entries.values.all { it.projectId == "project" && it.channel == VersionChannel.Beta })
             val request = server.takeRequest(); assertEquals("/v2/version_files", request.url.encodedPath); assertTrue(request.body!!.utf8().contains(hash))
             index.identifyUnknown(Modrinth(baseUrl = server.url("/v2/"))); assertEquals(1, server.requestCount)
+        }
+    }
+    @Test fun aNewVersionOfATurnedOffModStaysOff() = runBlocking {
+        MockWebServer().use { server ->
+            server.start(); File(mods(), "a-1.jar.disabled").writeBytes(modJar("a")); val index = ModIndex(root)
+            index.write(mapOf("a-1.jar" to ModIndex.Entry("a", "a-1")))
+            val bytes = modJar("a", "# v2"); server.enqueue(response(bytes))
+            ModInstaller(root).install(ModInstallPlan(candidate(server, "a", bytes, "2")))
+            assertEquals(listOf("a-2.jar.disabled"), mods().list()!!.toList()); assertEquals("a-2", index.read().getValue("a-2.jar").versionId)
         }
     }
     @Test fun aTurnedOffModKeepsItsIdentity() = runBlocking {

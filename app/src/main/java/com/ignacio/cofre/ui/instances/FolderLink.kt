@@ -44,13 +44,15 @@ import com.ignacio.cofre.design.pageScroll
 import com.ignacio.cofre.kit.instances.Instance
 import com.ignacio.cofre.kit.modfolders.ConvertTarget
 import com.ignacio.cofre.ui.common.Note
+import kotlinx.coroutines.CancellationException
 
 /** Every mod folder with its users; reloads when any instance changes (a link, a rename). */
 @Composable
 internal fun rememberFolders(graph: AppGraph): List<Library.FolderInfo>? {
     val library = graph.library
     val folders by produceState<List<Library.FolderInfo>?>(null, library.instances) {
-        value = runCatching { library.folders() }.getOrDefault(emptyList())
+        // Not runCatching: a producer cancelled by a newer key must not overwrite its list with an empty one.
+        value = try { library.folders() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
     }
     return folders
 }

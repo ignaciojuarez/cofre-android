@@ -12,7 +12,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.io.File
-import java.nio.file.Files
 
 /** A jar in `mods/` ([file], `.disabled` included) with a newer fitting build on Modrinth. */
 @Serializable data class ModUpdate(
@@ -32,7 +31,11 @@ data class ModUpdateResult(val updated: List<ModUpdate>, val failed: List<Failed
  */
 suspend fun ModUpdates.check(dir: File, client: Modrinth, gameVersion: String = Target.GAME_VERSION, loader: Loader = Target.LOADER, includeBeta: Boolean = false): List<ModUpdate> {
     val index = ModIndex(dir)
-    val (mods, entries, hashes) = withContext(Dispatchers.IO) { Triple(index.installed(), index.read(), index.jars().associate { it.name to Hashes.sha1(it) }) }
+    val (mods, entries, hashes) = withContext(Dispatchers.IO) {
+        // Auto folders check on every Play: unchanged jars keep the hash the snapshots already took.
+        val cache = Snapshots.HashCache(dir)
+        Triple(index.installed(), index.read(), index.jars().associate { it.name to cache.sha1(it) }.also { cache.save() })
+    }
     val open = mods.filter { entries[ModIndex.key(it.file)]?.pinned != true && it.file in hashes }
     val latest = open.mapNotNull { hashes[it.file] }.distinct().chunked(500)
         .flatMap { client.latestVersions(it, listOf(loader.modrinthId), listOf(gameVersion)).entries }.associate { it.key to it.value }
@@ -79,10 +82,6 @@ private suspend fun applyLocked(dir: File, updates: List<ModUpdate>, installer: 
             catch (failure: Exception) {
                 if (identified) index.write(entries)
                 failed += ModUpdateResult.Failed(update, failure.message ?: "Update failed"); continue
-            }
-            if (jar.name.endsWith(".disabled")) {
-                val name = requireNotNull(update.target.filename)
-                Files.move(File(mods, name).toPath(), File(mods, "$name.disabled").toPath())
             }
             updated += update
         }

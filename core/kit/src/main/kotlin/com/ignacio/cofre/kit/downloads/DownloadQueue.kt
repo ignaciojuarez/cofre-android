@@ -116,6 +116,11 @@ class DownloadQueue(
     fun cancel(id: String) {
         synchronized(lock) { jobs[id]?.cancel(); update(id) { it.copy(state = DownloadItem.State.Cancelled) } }
     }
+    /** Cancels what's still to download into [directory], which is going away: the queue would recreate it. */
+    fun cancelUnder(directory: File) {
+        val root = directory.canonicalPath + File.separator
+        synchronized(lock) { items.values.filter { it.state != DownloadItem.State.Finished && File(it.destination).canonicalPath.startsWith(root) }.map { it.id } }.forEach(::cancel)
+    }
     sealed interface Result {
         data object Completed : Result
         data class NeedsMeteredApproval(val ids: List<String>) : Result
