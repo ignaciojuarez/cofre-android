@@ -302,6 +302,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private var touchPointer = -1
     private var lastTouchX = 0f
     private var lastTouchY = 0f
+    // A menu tap's press, released on lift even if the tap closed the menu (Back to Game) and the cursor is now captured.
+    private var touchClicking = false
 
     // Touch: a pointer in menus (tap = left click); a look-around drag while the cursor is captured. One finger drives
     // it, followed by its id: a second finger landing or lifting would otherwise make the view jump.
@@ -319,6 +321,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                 if (!wantCapture) {
                     GameBridge.cursorTo(event.x.toDouble(), event.y.toDouble())
                     GameBridge.mouseButton(0, GameBridge.PRESS)
+                    touchClicking = true
                 }
             }
             MotionEvent.ACTION_POINTER_UP -> if (event.getPointerId(event.actionIndex) == touchPointer) follow(event, if (event.actionIndex == 0) 1 else 0)
@@ -335,7 +338,10 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                 lastTouchX = x
                 lastTouchY = y
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (!wantCapture) GameBridge.mouseButton(0, GameBridge.RELEASE)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (touchClicking) {
+                touchClicking = false
+                GameBridge.mouseButton(0, GameBridge.RELEASE)
+            }
         }
         return true
     }

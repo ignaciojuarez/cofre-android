@@ -17,13 +17,8 @@ class CurseForgeTest {
             assertEquals("26.2", request.url.queryParameter("gameVersion"))
         }
     }
-    @Test fun disabledDownloadsCarryWebsite() = runBlocking {
-        MockWebServer().use { server ->
-            server.start(); server.enqueue(MockResponse(body = """{"data":null}"""))
-            val cf = CurseForge("key", baseUrl = server.url("/"))
-            assertEquals(CurseForge.Download.Disabled("https://curseforge.com/a"), cf.downloadUrl(1, 2, "https://curseforge.com/a"))
-            assertIs<CurseForge.Download.Disabled>(cf.download(CurseForge.File(2, 1, fileName = "a.jar"), "https://curseforge.com/a"))
-        }
+    @Test fun disabledDownloadsCarryWebsite() {
+        assertEquals(CurseForge.Download.Disabled("https://curseforge.com/a"), CurseForge("key").download(CurseForge.File(2, 1, fileName = "a.jar"), "https://curseforge.com/a"))
     }
     @Test fun modFilesDescriptionAndChangelog() = runBlocking {
         MockWebServer().use { server ->

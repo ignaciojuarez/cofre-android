@@ -23,8 +23,6 @@ import com.ignacio.cofre.moveToDocument
 import com.ignacio.cofre.onIo
 import com.ignacio.cofre.scratch
 import com.ignacio.cofre.work
-import com.ignacio.cofre.kit.downloads.DownloadItem
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -112,18 +110,20 @@ class Library(private val graph: AppGraph) {
         }
     }
 
-    fun rename(id: String, name: String) = edit { store.rename(id, name.trim()) }
-    fun notes(id: String, notes: String) = edit { store.notes(id, notes) }
-    fun group(id: String, group: String?) = edit { store.group(id, group?.trim()?.takeIf { it.isNotEmpty() }) }
-    fun favorite(id: String, value: Boolean) = edit { store.favorite(id, value) }
-    fun loaderVersion(id: String, version: String) = edit { store.loaderVersion(id, version) }
+    // Each edit rewrites cofre.json from a fresh read: the instance's lock keeps Save's name, group and notes from
+    // overwriting each other.
+    fun rename(id: String, name: String) = edit(owner = id) { store.rename(id, name.trim()) }
+    fun notes(id: String, notes: String) = edit(owner = id) { store.notes(id, notes) }
+    fun group(id: String, group: String?) = edit(owner = id) { store.group(id, group?.trim()?.takeIf { it.isNotEmpty() }) }
+    fun favorite(id: String, value: Boolean) = edit(owner = id) { store.favorite(id, value) }
+    fun loaderVersion(id: String, version: String) = edit(owner = id) { store.loaderVersion(id, version) }
 
     /** Memory and JVM arguments. The last set that launched cleanly stays as the rollback point. */
-    fun runtime(id: String, autoMemory: Boolean, memoryMB: Int, jvmArguments: String) = edit {
+    fun runtime(id: String, autoMemory: Boolean, memoryMB: Int, jvmArguments: String) = edit(owner = id) {
         store.runtime(id, if (autoMemory) null else memoryMB, jvmArguments.trim(), autoMemory)
     }
 
-    fun rollbackRuntime(id: String) = edit { store.rollbackRuntime(id) }
+    fun rollbackRuntime(id: String) = edit(owner = id) { store.rollbackRuntime(id) }
 
     /** The copy links to the same mod folder. */
     fun duplicate(id: String, done: (Instance) -> Unit = {}) = edit(done, owner = id) {
@@ -135,10 +135,7 @@ class Library(private val graph: AppGraph) {
      * playable. Refused while the game runs; the old folder is kept.
      */
     fun linkFolder(id: String, folderId: String?, done: (Instance) -> Unit = {}) {
-        if (graph.launcher.gameRunning) {
-            error = graph.context.getString(R.string.error_game_running)
-            return
-        }
+        if (refuseWhileRunning()) return
         edit(done, owner = id) {
             val instance = store.get(id)
             val folder = folderId?.let { graph.modFolders.get(it) }
@@ -150,19 +147,14 @@ class Library(private val graph: AppGraph) {
 
     /** Gives instance [id] its own copy of its shared mod folder ("<instance> mods") and links it to the copy. */
     fun copyFolderFor(id: String, done: (Instance) -> Unit = {}) {
-        if (graph.launcher.gameRunning) {
-            error = graph.context.getString(R.string.error_game_running)
-            return
-        }
+        if (refuseWhileRunning()) return
         edit(done, owner = id) {
             val instance = store.get(id)
             val source = requireNotNull(graph.folderOf(instance)) { graph.context.getString(R.string.folder_missing) }
             val folders = graph.modFolders
             val sourceDir = folders.directory(source)
-            val copy = runBlocking {
-                InstanceStore.lock(sourceDir).withLock {
-                    folders.copy(sourceDir, folders.uniqueName(graph.context.getString(R.string.folder_default_name, instance.name)), source.gameVersion, source.loader, source.loaderVersion, source.id)
-                }
+            val copy = InstanceStore.lockBlocking(sourceDir) {
+                folders.copy(sourceDir, folders.uniqueName(graph.context.getString(R.string.folder_default_name, instance.name)), source.gameVersion, source.loader, source.loaderVersion, source.id)
             }
             ModFolderLink.link(store.directory(instance), folders.directory(copy))
             store.save(instance.copy(modFolder = copy.id))
@@ -174,10 +166,7 @@ class Library(private val graph: AppGraph) {
      * Refused while the game runs.
      */
     fun newFolderFor(id: String, done: (Instance) -> Unit = {}) {
-        if (graph.launcher.gameRunning) {
-            error = graph.context.getString(R.string.error_game_running)
-            return
-        }
+        if (refuseWhileRunning()) return
         edit(done, owner = id) {
             val instance = store.get(id)
             val folders = graph.modFolders
@@ -207,22 +196,21 @@ class Library(private val graph: AppGraph) {
 
     /**
      * Moves instance [id] to Recently deleted. Its mod folder stays; with [alsoFolder], and only when no other
-     * instance uses it, the folder goes to the folders' Recently deleted too (Undo brings both back).
+     * instance uses it, the folder goes to the folders' Recently deleted too (Undo brings both back). Refused while the
+     * game runs: it would lose saves written into a folder that moved.
      */
     fun trash(id: String, alsoFolder: Boolean = false) {
         val name = instances.firstOrNull { it.id == id }?.name ?: return
+        if (refuseWhileRunning()) return
         edit({ (token, folder): Pair<InstanceStore.TrashToken, ModFolderStore.TrashToken?> -> undo = Undo(name, token, folder) }, owner = id) {
             val instance = store.get(id)
-            // Queued preset or pack downloads would land in a folder that's gone.
-            val dir = store.directory(instance).canonicalPath + File.separator
-            graph.downloads.progress.value.items
-                .filter { File(it.destination).canonicalPath.startsWith(dir) && it.state != DownloadItem.State.Finished }
-                .forEach { graph.downloads.cancel(it.id) }
             val folder = graph.folderOf(instance)?.takeIf { alsoFolder && graph.modFolders.usedBy(it.id, store.list()).all { u -> u.id == id } }
+            // Queued preset or pack downloads would recreate a folder that's gone.
+            listOfNotNull(store.directory(instance), folder?.let(graph.modFolders::directory)).forEach(graph.downloads::cancelUnder)
             val token = store.trash(id)
             token to folder?.let { f ->
                 val folderDir = graph.modFolders.directory(f)
-                runBlocking { InstanceStore.lock(folderDir).withLock { graph.modFolders.trash(f.id) } }
+                InstanceStore.lockBlocking(folderDir) { graph.modFolders.trash(f.id) }
             }
         }
         if (graph.nav.instance == id) graph.nav.instance = null
@@ -249,7 +237,7 @@ class Library(private val graph: AppGraph) {
         val instance = store.get(id)
         val folder = instance.modFolder?.let { graph.contentDirectory(instance) }
         if (folder == null) store.export(id, file, includeWorlds)
-        else runBlocking { InstanceStore.lock(folder).withLock { store.export(id, file, includeWorlds, folder) } }
+        else InstanceStore.lockBlocking(folder) { store.export(id, file, includeWorlds, folder) }
         graph.moveToDocument(file, uri)
     }
 
@@ -276,6 +264,9 @@ class Library(private val graph: AppGraph) {
     fun clearError() {
         error = null
     }
+
+    private fun refuseWhileRunning(): Boolean =
+        graph.launcher.gameRunning.also { if (it) error = graph.context.getString(R.string.error_game_running) }
 
     /** Points [instance]'s content folders at its mod folder again (after a copy, or any link change). */
     private fun relink(instance: Instance) {

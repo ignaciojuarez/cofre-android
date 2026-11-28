@@ -150,6 +150,11 @@ class ConvertModel(
     fun create(approvedMetered: Boolean = false) {
         val plan = (phase as? ConvertPhase.Ready)?.plan ?: return
         if (applying != null) return
+        // Replace swaps mods/ under a game that may be using it, like every other folder change refused meanwhile.
+        if (saveAs == SaveAs.Replace && canReplace && graph.launcher.gameRunning) {
+            applyError = graph.context.getString(R.string.error_game_running)
+            return
+        }
         val bytes = plan.downloadBytes(choices)
         if (!approvedMetered && bytes > 0 && graph.downloadsModel.metered()) { askMetered = bytes; return }
         askMetered = null

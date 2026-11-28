@@ -48,6 +48,18 @@ class LogsTest {
         }
         assertTrue(Zip.read(zip, "report.json").decodeToString().contains("crashSignature"))
     }
+    @Test fun aPlayerNamedOnlyByOneFileIsRedactedInEveryFile() {
+        write("game/logs/latest.log", "[Render thread/INFO]: Setting user: Steve_99\n[Server thread/INFO]: Notch_2 joined the game")
+        // Older crash reports have no "Setting user:" line of their own; this one names a second player too.
+        write("game/crash-reports/old.txt", "All players: 1 total; [LocalPlayer['Steve_99'/42, l='ClientLevel']]").setLastModified(1000)
+        write("game/crash-reports/new.txt", "-- Entity being ticked --\nDetails:\n\tEntity Type: minecraft:player (net.minecraft.server.level.ServerPlayer)\n\tEntity ID: 7\n\tEntity Name: Notch_2\n").setLastModified(2000)
+        val zip = ReportBundle(store(), ReportContext(clue = "Notch_2 fell")).make(File(root, "report.zip"))
+        for (entry in Zip.entries(zip).filterNot { it.directory }) {
+            val text = Zip.read(zip, entry.path).decodeToString(); assertFalse("Steve_99" in text || "Notch_2" in text, "${entry.path}: $text")
+        }
+        // A ticking mob's name stays: only players are private.
+        assertTrue(ReportBundle.playerNames("Entity Type: minecraft:zombie (x)\n\tEntity ID: 1\n\tEntity Name: Zombie").isEmpty())
+    }
     @Test fun crashSignatureIsRealSHA256AndStableAfterRedaction() {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", ReportBundle.signature("abc"))
         assertEquals(ReportBundle.signature("token=first"), ReportBundle.signature("token=second"))

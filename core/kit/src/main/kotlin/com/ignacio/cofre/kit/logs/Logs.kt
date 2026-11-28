@@ -50,18 +50,26 @@ class ReportBundle(val store: LogStore, val context: ReportContext = ReportConte
         val stage = Files.createTempDirectory("cofre-report-").toFile()
         try {
             val logs = LogFile.entries.flatMap(store::read).joinToString("\n") { it.text }
+            val crashes = store.crashReports().take(50).map(LogStore::text)
+            // A crash report names the player without the log's "Setting user:" line: learn names from every file first.
+            val names = playerNames((listOf(logs) + crashes).joinToString("\n"))
             val json = Kit.json.encodeToJsonElement(context).jsonObject + ("crashSignature" to JsonPrimitive(signature(logs + context.clue.orEmpty())))
-            File(stage, "report.json").writeText(Kit.json.encodeToString(redactJSON(JsonObject(json))))
-            File(stage, "logs.txt").writeText(redact(logs))
-            store.crashReports().take(50).forEachIndexed { i, crash -> File(stage, "crash-reports/crash-$i.txt").apply { parentFile.mkdirs(); writeText(redact(LogStore.text(crash))) } }
+            File(stage, "report.json").writeText(Kit.json.encodeToString(redactJSON(JsonObject(json), names)))
+            File(stage, "logs.txt").writeText(redact(logs, names))
+            crashes.forEachIndexed { i, crash -> File(stage, "crash-reports/crash-$i.txt").apply { parentFile.mkdirs(); writeText(redact(crash, names)) } }
             Zip.write(stage, destination); return destination
         } finally { FileOps.delete(stage) }
     }
     companion object {
         fun signature(text: String): String = Hashes.sha256(redact(text).toByteArray(Charsets.UTF_8))
-        fun redact(text: String): String {
-            // Minecraft logs "Setting user: <name>"; the name then turns up in chat, joins and paths, so drop it everywhere.
-            val names = Regex("(?i)(?:Setting user:|--username)\\s+([A-Za-z0-9_]{3,16})\\b").findAll(text).map { it.groupValues[1] }.toSet()
+        /**
+         * Player names: Minecraft logs "Setting user: <name>"; crash reports list `LocalPlayer['<name>'/…` and a ticking
+         * player's "Entity Name". The name then turns up in chat, joins and paths, so [redact] drops it everywhere.
+         */
+        fun playerNames(text: String): Set<String> =
+            Regex("(?i)(?:Setting user:|--username)\\s+([A-Za-z0-9_]{3,16})\\b|(?:Local|Server|Remote)Player\\['([A-Za-z0-9_]{3,16})'|Entity Type: minecraft:player\\b[^\\n]*(?:\\n[^\\n]*){0,3}?\\n\\s*Entity Name: ([A-Za-z0-9_]{3,16})\\b")
+                .findAll(text).mapNotNull { m -> m.groupValues.drop(1).firstOrNull { it.isNotEmpty() } }.toSet()
+        fun redact(text: String, names: Set<String> = playerNames(text)): String {
             var s = names.fold(text) { acc, name -> acc.replace(Regex("(?<![A-Za-z0-9_])${Regex.escape(name)}(?![A-Za-z0-9_])"), "<redacted-player>") }
             val rules = listOf(
                 "(?i)(authorization\\s*[=:]\\s*bearer\\s+)[^\\s,;\"']+" to "$1<redacted>",
@@ -78,10 +86,10 @@ class ReportBundle(val store: LogStore, val context: ReportContext = ReportConte
             for ((pattern, replacement) in rules) s = Regex(pattern).replace(s, replacement)
             return s
         }
-        private fun redactJSON(value: JsonElement): JsonElement = when (value) {
-            is JsonObject -> JsonObject(value.mapKeys { redact(it.key) }.mapValues { redactJSON(it.value) })
-            is JsonArray -> JsonArray(value.map(::redactJSON))
-            is JsonPrimitive -> if (value.isString) JsonPrimitive(redact(value.content)) else value
+        private fun redactJSON(value: JsonElement, names: Set<String>): JsonElement = when (value) {
+            is JsonObject -> JsonObject(value.mapKeys { redact(it.key, names) }.mapValues { redactJSON(it.value, names) })
+            is JsonArray -> JsonArray(value.map { redactJSON(it, names) })
+            is JsonPrimitive -> if (value.isString) JsonPrimitive(redact(value.content, names)) else value
         }
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -232,7 +233,7 @@ private fun FoldersList(
         ) {
             if (state.cards.isNotEmpty()) {
                 item(key = "total") {
-                    CofreText(stringResource(R.string.folders_total, state.cards.size, Fmt.bytes(context, state.bytes)), CofreTheme.type.label, color = CofreTheme.colors.muted, maxLines = 1)
+                    CofreText(pluralStringResource(R.plurals.folders_total, state.cards.size, state.cards.size, Fmt.bytes(context, state.bytes)), CofreTheme.type.label, color = CofreTheme.colors.muted, maxLines = 1)
                 }
             }
             state.undo?.let { undo ->

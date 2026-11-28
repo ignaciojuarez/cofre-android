@@ -7,8 +7,6 @@ import com.ignacio.cofre.kit.common.Target
 import com.ignacio.cofre.kit.instances.Instance
 import com.ignacio.cofre.kit.instances.InstanceStore
 import com.ignacio.cofre.kit.options.Storage
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.io.File
@@ -263,15 +261,13 @@ object ModFolderMigration {
         for (instance in instances.list()) {
             val dir = instances.directory(instance)
             runCatching {
-                runBlocking {
-                    InstanceStore.lock(dir).withLock {
-                        val current = instances.get(instance.id)
-                        if (current.modFolder == null) {
-                            if (adoptLocked(current, instances, folders) != null) moved++
-                        } else {
-                            val folder = runCatching { folders.get(current.modFolder) }.getOrNull()
-                            if (folder != null && !ModFolderLink.linked(dir)) ModFolderLink.link(dir, folders.directory(folder))
-                        }
+                InstanceStore.lockBlocking(dir) {
+                    val current = instances.get(instance.id)
+                    if (current.modFolder == null) {
+                        if (adoptLocked(current, instances, folders) != null) moved++
+                    } else {
+                        val folder = runCatching { folders.get(current.modFolder) }.getOrNull()
+                        if (folder != null && !ModFolderLink.linked(dir)) ModFolderLink.link(dir, folders.directory(folder))
                     }
                 }
             }
@@ -284,9 +280,8 @@ object ModFolderMigration {
      * the instance's lock; blocks, so call it off the main thread. Returns the saved instance, or null when its content
      * folders are links already.
      */
-    fun adopt(instance: Instance, instances: InstanceStore, folders: ModFolderStore): Instance? = runBlocking {
-        InstanceStore.lock(instances.directory(instance)).withLock { adoptLocked(instances.get(instance.id), instances, folders) }
-    }
+    fun adopt(instance: Instance, instances: InstanceStore, folders: ModFolderStore): Instance? =
+        InstanceStore.lockBlocking(instances.directory(instance)) { adoptLocked(instances.get(instance.id), instances, folders) }
 
     private fun adoptLocked(instance: Instance, instances: InstanceStore, folders: ModFolderStore): Instance? {
         val dir = instances.directory(instance)

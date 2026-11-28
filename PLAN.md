@@ -126,7 +126,8 @@ cofre-android/
 | CofreKit logic: Modrinth, pages, versions, content, compatibility, modpacks, instances, worlds, servers, logs | ~7k | **Port** to `core/kit`, together with its tests |
 | Mod install/update behavior in `CofreBackendAdapter+Mods` | ~1.7k | **Rewrite** in Kotlin: staged install, rollback, SHA-1 lookup |
 | CofreUI screens, components, tokens, pixel icons, fonts | ~13k | **Rebuild** in Compose with the same tokens and look |
-| Server cards (Ed25519 envelope) | 577 | **Port**; the byte format is portable |
+| Server cards (Ed25519 envelope) | 577 | **Dropped** (2026-11-27): ported but never used; back in git history if a screen needs it |
+| Bedrock touch controls and the cofre-touch mod | ~2.5k + mod | **Later** (2026-11-27): its own project once the Odin 3 runs the game; the mod needs a NeoForge port |
 | JIT, VPN, Llave, Air bridge, Metallum, signing, iOS setup steps | ~8.7k | **Drop** |
 | Presets and the known-mods data | — | Same mechanism, new Vulkan/NeoForge 26.2 data |
 

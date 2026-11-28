@@ -73,6 +73,15 @@ class Newer(unittest.TestCase):
             with self.subTest(code=code), self.assertRaises(ValueError):
                 release.check_newer(code, feed())
 
+    def test_code_must_beat_every_shipped_code(self):
+        release.check_newer(5, feed(), [2, 4])
+        with self.assertRaisesRegex(ValueError, 'already used'):
+            release.check_newer(4, None, [2, 4])
+
+    def test_tag_codes(self):
+        messages = release.tag_message(4) + '\n\n' + release.tag_message(12) + '\nnot versionCode 9\n'
+        self.assertEqual(release.tag_codes(messages), [4, 12])
+
     def test_unreadable_public_feed(self):
         with self.assertRaises(ValueError):
             release.check_newer(5, {'versionCode': 2})

@@ -29,7 +29,7 @@ data class GameExitReport(val code: Int, val reason: ExitReason, val clue: Strin
         ExitReason.NativeWindowInUse -> "Restart the game. Check that the early loading window is disabled."
         ExitReason.OpenGLMod -> "Turn off ${mod ?: "the mod that calls OpenGL"} in Mods, then play again."
         ExitReason.Mods, ExitReason.MissingDependency -> "Read Details to update the mod or install its dependency."
-        ExitReason.MissingLibrary -> "Repair the instance to recheck game files."
+        ExitReason.MissingLibrary -> "Play again so Cofre downloads missing game files; share a redacted report if it keeps happening."
         ExitReason.JavaVersion -> "Use Java 25 for Minecraft 26.2 and compatible mod versions."
         ExitReason.Java, ExitReason.Renderer, ExitReason.Unknown -> "Try again; share a redacted report if it keeps happening."
         ExitReason.Updated, ExitReason.Quit -> "Play again whenever you want."

@@ -70,18 +70,21 @@ class ImportModel(
     private val mutable = MutableStateFlow<ImportPhase>(ImportPhase.Idle)
     val phase: StateFlow<ImportPhase> = mutable.asStateFlow()
     private var job: Job? = null
+    private var installJob: Job? = null
 
     /**
      * A local archive; [load] copies it out of a content URI first when it came from the picker or another app. The
      * file is the model's: it's deleted once the import ends, fails or is dropped.
      */
     fun open(name: String, load: () -> File) {
+        if (installing()) return
         discard()
         begin("Reading $name") { inspect(withContext(io) { load() }) }
     }
 
     /** A pasted link: a Modrinth modpack page, or a direct `.mrpack`/`.zip` link. */
     fun openLink(text: String) {
+        if (installing()) return
         discard()
         begin("Fetching the pack") {
             val url = text.trim().let { if ("://" in it) it else "https://$it" }.toHttpUrlOrNull()
@@ -111,6 +114,7 @@ class ImportModel(
                 delete(ready.archive)
             }
         }
+        installJob = job
     }
 
     fun reset() {
@@ -210,6 +214,9 @@ class ImportModel(
             is CurseForge.Download.Disabled -> throw IllegalStateException("${cf.displayName} can only be downloaded on the CurseForge website.")
         }
     }
+
+    /** A pack being installed keeps going: a second pack opened meanwhile would cancel it and roll it back. */
+    private fun installing(): Boolean = installJob?.isActive == true
 
     private fun begin(title: String, block: suspend () -> Unit) {
         job?.cancel()

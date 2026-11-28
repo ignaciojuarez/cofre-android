@@ -35,6 +35,17 @@ class DownloadsTest {
             assertEquals(1, queue.progress.value.files); assertEquals(text.length.toLong(), queue.progress.value.bytes)
         }
     }
+    @Test fun cancelUnderSkipsOnlyDownloadsIntoThatFolder() = runBlocking {
+        MockWebServer().use { server ->
+            server.start(); server.enqueue(MockResponse(body = "abcdef"))
+            val queue = queue()
+            val gone = DownloadItem(server.url("/g.jar").toString(), File(root, "folder/mods/g.jar").path)
+            val kept = item(server)
+            queue.enqueue(listOf(gone, kept)); queue.cancelUnder(File(root, "folder"))
+            assertEquals(DownloadQueue.Result.Completed, queue.run())
+            assertFalse(File(root, "folder").exists()); assertEquals("abcdef", File(kept.destination).readText())
+        }
+    }
     @Test fun serverIgnoringRangeRestartsWithoutAppending() = runBlocking {
         MockWebServer().use { server ->
             server.start(); server.enqueue(MockResponse(body = "abcdef"))

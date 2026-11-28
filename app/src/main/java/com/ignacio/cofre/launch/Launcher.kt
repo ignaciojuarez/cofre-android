@@ -364,9 +364,11 @@ class Launcher(private val graph: AppGraph) {
         run = null
     }
 
-    private suspend fun launch(instance: Instance, quickPlay: QuickPlay?) {
+    private suspend fun launch(requested: Instance, quickPlay: QuickPlay?) {
+        // The caller's copy can be older than a change saved since (Home's memory slider): launch what's on disk.
+        val instance = graph.onIo { graph.instances.get(requested.id) }
         log(graph.context.getString(R.string.log_launch_start, instance.name))
-        graph.onIo { folderProblem(graph.instances.get(instance.id)) }?.let { error(it) }
+        graph.onIo { folderProblem(instance) }?.let { error(it) }
         stage(Stage.Device)
         val vulkan = graph.onIo { graph.vulkan }
         if (!vulkan.suitable && !skipVulkanCheck) error(graph.context.getString(R.string.launch_vulkan_unsuitable, vulkan.missing.joinToString { plainVulkan(graph.context.resources, it) }))
@@ -441,7 +443,8 @@ class Launcher(private val graph: AppGraph) {
     /** NeoForge, then the runtime's launch spec (game files and Java installed on the way) with this instance's heap, JVM arguments and quick play. */
     private suspend fun prepareGame(instance: Instance, session: Accounts.Session, quickPlay: QuickPlay?): File = coroutineScope {
         val game = GameLaunch(graph.context)
-        val progress = launch(graph.io) {
+        // On this (main) thread: run is also written by stage() and log(), and a StateFlow collect never blocks.
+        val progress = launch {
             game.files.progress.collect { p ->
                 if (p.totalBytes > 0) run = run?.copy(fraction = (p.bytes.toFloat() / p.totalBytes).coerceIn(0f, 1f))
             }

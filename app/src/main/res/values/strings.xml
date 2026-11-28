@@ -84,6 +84,7 @@
     <!-- Accounts -->
     <string name="signin_not_configured">Sign-in isn\'t set up in this build.</string>
     <string name="signin_cancelled">Sign-in was cancelled.</string>
+    <string name="signin_no_browser">Sign-in needs a web browser. Install or turn on one, then try again.</string>
     <string name="signin_state_mismatch">That sign-in didn\'t come from Cofre. Try again.</string>
     <string name="signin_waiting">Finish signing in in the browser…</string>
     <string name="signin_working">Signing in…</string>
@@ -103,7 +104,6 @@
     <string name="play_memory">Memory</string>
     <string name="play_jump_back_in">Jump back in</string>
     <string name="play_sign_in">Sign in to play Java Edition</string>
-    <string name="play_signed_out">Your account was signed out. Sign in again to play.</string>
     <string name="play_need_account">Sign in first: Settings › Accounts.</string>
 
     <!-- Launch -->
@@ -231,7 +231,6 @@
     <string name="instance_loader_note">Minecraft 26.2 only. The new build installs the next time you play.</string>
     <string name="new_title">New instance</string>
     <string name="new_default_name">Survival</string>
-    <string name="new_preset">Recommended</string>
     <string name="new_preset_note">%1$s Includes %2$d mods.</string>
     <string name="new_only_target">Minecraft 26.2 with NeoForge, on Vulkan. That\'s the only setup Cofre for Android plays.</string>
     <string name="new_create">Create</string>

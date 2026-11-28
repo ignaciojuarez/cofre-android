@@ -1,5 +1,6 @@
 package com.ignacio.cofre.accounts
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
@@ -64,6 +65,8 @@ class Accounts(private val graph: AppGraph) {
     private val client: MinecraftAccounts by lazy { MinecraftAccounts(graph.microsoftClientId, BuildConfig.MICROSOFT_REDIRECT_URI) }
 
     fun refresh() {
+        // Back in Cofre with no redirect (the browser closed): a real redirect already moved Waiting on to Working.
+        if (signIn == SignIn.Waiting) signIn = SignIn.Idle
         entries = runCatching { store.list() }.getOrDefault(emptyList())
             .filter { BuildConfig.DEBUG || it.kind != "Offline" }
             .map { Entry(it, it.kind == "Microsoft" && graph.vault.get(refreshKey(it.id)) == null) }
@@ -80,8 +83,12 @@ class Accounts(private val graph: AppGraph) {
         graph.vault.set(PENDING_VERIFIER, pkce.verifier)
         graph.vault.set(PENDING_STATE, state)
         signIn = SignIn.Waiting
-        CustomTabsIntent.Builder().setShowTitle(true).build()
-            .launchUrl(context, client.authorizeUrl(pkce, state).toString().toUri())
+        try {
+            CustomTabsIntent.Builder().setShowTitle(true).build()
+                .launchUrl(context, client.authorizeUrl(pkce, state).toString().toUri())
+        } catch (_: ActivityNotFoundException) {
+            signIn = SignIn.Failed(context.getString(R.string.signin_no_browser))
+        }
     }
 
     /**

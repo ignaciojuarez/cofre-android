@@ -3,7 +3,9 @@ package com.ignacio.cofre.kit.modrinth
 import com.ignacio.cofre.kit.common.HttpFailure
 import com.ignacio.cofre.kit.common.Kit
 import com.ignacio.cofre.kit.common.await
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl
@@ -138,22 +140,27 @@ class Modrinth(
             val request = Request.Builder().url(url).apply {
                 if (body != null) post(body.toRequestBody("application/json".toMediaType()))
             }.build()
-            val response = http.newCall(request).await()
-            response.use {
-                val reset = it.header("X-Ratelimit-Reset")?.toDoubleOrNull()
-                rateLimit = RateLimit(it.header("X-Ratelimit-Limit")?.toIntOrNull(), it.header("X-Ratelimit-Remaining")?.toIntOrNull(), System.currentTimeMillis() + ((reset ?: 0.0) * 1000).toLong())
-                if (it.code == 429 && attempt < 2) {
-                    val seconds = it.header("Retry-After")?.toDoubleOrNull() ?: reset ?: 1.0
-                    rateLimit = rateLimit?.copy(remaining = 0, resetAtMillis = System.currentTimeMillis() + (seconds * 1000).toLong())
-                } else {
-                    if (!it.isSuccessful) throw HttpFailure(it.code)
-                    val text = it.body.string()
-                    if (body == null) synchronized(lock) {
-                        cache[key] = System.currentTimeMillis() to text
-                        if (cache.size > 128) cache.remove(cache.keys.first())
+            // The body is read off the caller's (often main) thread: on HTTP/1.1 that read is network I/O.
+            val text = withContext(Dispatchers.IO) {
+                http.newCall(request).await().use {
+                    val reset = it.header("X-Ratelimit-Reset")?.toDoubleOrNull()
+                    rateLimit = RateLimit(it.header("X-Ratelimit-Limit")?.toIntOrNull(), it.header("X-Ratelimit-Remaining")?.toIntOrNull(), System.currentTimeMillis() + ((reset ?: 0.0) * 1000).toLong())
+                    if (it.code == 429 && attempt < 2) {
+                        val seconds = it.header("Retry-After")?.toDoubleOrNull() ?: reset ?: 1.0
+                        rateLimit = rateLimit?.copy(remaining = 0, resetAtMillis = System.currentTimeMillis() + (seconds * 1000).toLong())
+                        null
+                    } else {
+                        if (!it.isSuccessful) throw HttpFailure(it.code)
+                        it.body.string()
                     }
-                    return text
                 }
+            }
+            if (text != null) {
+                if (body == null) synchronized(lock) {
+                    cache[key] = System.currentTimeMillis() to text
+                    if (cache.size > 128) cache.remove(cache.keys.first())
+                }
+                return text
             }
         }
         throw HttpFailure(429)
