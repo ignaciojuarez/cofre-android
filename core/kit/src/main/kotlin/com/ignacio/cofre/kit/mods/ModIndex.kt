@@ -1,6 +1,5 @@
 package com.ignacio.cofre.kit.mods
 
-import com.ignacio.cofre.kit.common.Hashes
 import com.ignacio.cofre.kit.common.Kit
 import com.ignacio.cofre.kit.instances.InstanceStore
 import com.ignacio.cofre.kit.common.FileOps
@@ -36,7 +35,9 @@ class ModIndex(val instance: File) {
         InstanceStore.lock(instance).lock()
         try {
             val entries = read().toMutableMap()
-            val hashes = jars().associate { key(it.name) to Hashes.sha1(it) }
+            // Snapshots' cache: an unchanged jar isn't read again, so opening Installed doesn't rehash the whole folder.
+            val cache = Snapshots.HashCache(instance)
+            val hashes = jars().associate { key(it.name) to cache.sha1(it) }.also { cache.save() }
             hashes.forEach { (name, sha) -> entries[name]?.takeIf { it.sha1 == null }?.let { entries[name] = it.copy(sha1 = sha) } }
             val unknown = hashes.filter { (name, sha) -> entries[name]?.sha1 != sha }
             val found = unknown.values.distinct().chunked(500).flatMap { client.versionFiles(it).entries }.associate { it.key to it.value }
