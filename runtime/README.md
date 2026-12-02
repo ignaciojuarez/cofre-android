@@ -20,20 +20,9 @@ Debug builds: `RuntimeDebugActivity` has buttons for "Install NeoForge 26.2", "L
 ## JRE packaging
 Builds bundle the pinned natives release's `jre25-android-arm64.tar.xz` (`scripts/natives/fetch.sh <tag>`); `-Pcofre.jre=<tar.xz>` overrides it. No tarball → no JRE asset; the build still works.
 
-## Verified (2026-11-09)
-- Emulator (Android 17) and OnePlus 5 (Android 9): Vulkan report, JRE install, HotSpot 25 boots in `:game`, exit codes from `main` returning and from `System.exit`.
-- `:runtime:glfw-shim:test`: every GLFW member the 26.2 client jar uses resolves.
-- Emulator: NeoForge 26.2.0.93 installs (PROCESS_MINECRAFT_JAR in `:installer`, exit 0, ~12 s). Vanilla and NeoForge 26.2 launch up to LWJGL's native load (`Failed to locate library: liblwjgl.so`, diagnosed MissingLibrary) until the natives release lands; FML 11.0.16 boots with no class or module errors.
-
 ## Needs the real device (Odin 3)
-- The game's first frame. Minecraft makes its Vulkan surface once: the SurfaceView keeps it through Home and sleep (`FOLLOWS_ATTACHMENT`, Android 14+), and `onStop` sends a minimized 0×0 window so the game stops acquiring images until `onStart`.
-- Rotation: `libcofrevk.so` (`vk_rotate.c`) reports the IDENTITY transform and hides the SUBOPTIMAL that follows, so Android's compositor turns the picture. Check on a portrait-native panel (`adb shell wm size`) and after a 180° flip: right way up, and no swapchain rebuild every frame.
-- Pointer capture with a real mouse; the built-in controller layout on the Odin pad (A/B swap in Xbox mode, back paddles); look speed.
-- Touch coordinates if the surface gets a fixed lower resolution (they're in view pixels today).
-- Clipboard is in-process only; no preedit. The soft keyboard should show on a focused text field (the first one too) and hide when it loses focus. In menus the D-pad moves focus; there's no cursor for the stick.
-- Sleep and Home while the game renders. On the Odin 3, in a world and on the title screen: press power, wait 30 s, wake; press Home, wait, come back through Recents; both with the dock and with Bluetooth audio on. Expect the same session, the picture back, no `VK_ERROR_SURFACE_LOST_KHR`/`NATIVE_WINDOW_IN_USE` and no "Failed to acquire/present image" in logcat or the game log, input still working, and no `:game` death. Also leave it in the background for 10 min to see whether the low-memory killer takes it.
-- Leaving during a first launch: press Play on a fresh instance, press Home while it downloads, come back. Expect the game to start, not a "Minecraft stopped" screen (Android may block the launch from the background).
-- In game, change the theme or bold-text setting (the activity is recreated in place): the built-in controller and mouse capture should keep working.
-- Leaving the game killed: swipe Cofre away from Recents mid-game (expect "You quit the game"), and update the app mid-game (expect "Cofre was updated"). Kill `:game` while away and reopen Cofre: it shows why the game stopped instead of starting it again.
-- Join a server known only by an SRV record (`_minecraft._tcp`): the game connects on the record's port (`-Dext.net.resolvPath`).
-- A world and a mod file with an emoji in the name: Quick Play and the mod list should show them unmangled (JNI passes arguments as modified UTF-8).
+The checklist of what to verify on hardware is in the GitHub issue "Verify the game on the AYN Odin 3" (label `waiting`).
+
+Design notes it relies on:
+- Minecraft makes its Vulkan surface once: the SurfaceView keeps it through Home and sleep (`FOLLOWS_ATTACHMENT`, Android 14+), and `onStop` sends a minimized 0×0 window so the game stops acquiring images until `onStart`.
+- `libcofrevk.so` (`vk_rotate.c`) reports the IDENTITY transform and hides the SUBOPTIMAL that follows, so Android's compositor turns the picture.

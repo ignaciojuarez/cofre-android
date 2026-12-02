@@ -2,9 +2,9 @@
 
 Cofre for Android is a native Kotlin + Jetpack Compose launcher for Minecraft: Java Edition **26.2 + NeoForge**. It renders with Mojang's Vulkan backend on the device's own driver. It's controller-first for Android handhelds (AYN Odin 3). The UI and the features come from Cofre iOS (`ignaciojuarez/cofre`).
 
-## Status (update when it changes)
-- Read `PLAN.md` for decisions, verified facts and phases.
-- Launcher, kit, design system and runtime are built and emulator-tested. The game reaches Minecraft's Vulkan device check on the emulator; the first frame waits for the Odin 3 (`runtime/README.md` → "Needs the real device").
+## Work tracking
+- Direction: `ROADMAP.md`. Open work, waiting items and owner questions: GitHub Issues (`waiting`, `later`, `needs-owner`). In progress: T3 threads and open PRs.
+- Record your own calls as a one-line `Decision:` in the PR. Don't add plan, status or decision files.
 
 ## Hard rules
 1. **Scope:** MC 26.2, NeoForge, Vulkan only. Never add GL translation layers (Zink, GL4ES, MobileGlues, ANGLE) or other game versions without asking. The app is **landscape only**: never add portrait or phone-width (compact) layouts.

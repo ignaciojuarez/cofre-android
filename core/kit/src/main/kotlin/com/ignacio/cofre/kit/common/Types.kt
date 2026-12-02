@@ -31,7 +31,7 @@ enum class ContentKind(val folderName: String?) {
     @SerialName("modpacks") Modpacks(null),
 }
 
-/** The only game and loader line Cofre for Android targets. See PLAN.md. */
+/** The only game and loader line Cofre for Android targets. */
 object Target {
     const val GAME_VERSION = "26.2"
     /** 26.2's network protocol, for the server status handshake (PrismarineJS minecraft-data `protocolVersions.json`). */
