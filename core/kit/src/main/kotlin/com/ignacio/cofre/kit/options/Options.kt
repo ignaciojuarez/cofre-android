@@ -73,7 +73,7 @@ object JvmArguments {
 
 object JavaHeap {
     /**
-     * RAM and result in MiB: 8/12/16 GB devices get a 4/6/8 GB heap (PLAN.md). Android's `totalMem` is ~93% of the
+     * RAM and result in MiB: 8/12/16 GB devices get a 4/6/8 GB heap. Android's `totalMem` is ~93% of the
      * marketed size (the kernel and carve-outs take the rest), so each tier starts at 90% of it.
      */
     fun autoMB(physicalMB: Int): Int {

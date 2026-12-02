@@ -7,7 +7,7 @@ It's the Android sibling of [Cofre for iPhone and iPad](https://github.com/ignac
 > Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
 
 ## Status
-Early development. The launcher, mod browser and launch pipeline run on the emulator. The first in-game frame waits for real hardware; see [`PLAN.md`](PLAN.md).
+Early development. The launcher, mod browser and launch pipeline run on the emulator. The first in-game frame waits for real hardware; see the [roadmap](ROADMAP.md).
 
 ## What your device needs
 Minecraft 26.2's Vulkan renderer needs **Vulkan 1.2** with `VK_KHR_dynamic_rendering`, `VK_KHR_push_descriptor`, `VK_KHR_synchronization2` and `VK_EXT_vertex_attribute_divisor`. We expect recent Snapdragon chips (8 Gen 2 and newer, such as the AYN Odin 3's 8 Elite) to qualify, but that isn't confirmed on hardware yet. Cofre checks your device on first run and tells you exactly what's missing.

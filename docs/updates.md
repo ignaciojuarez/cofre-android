@@ -2,8 +2,6 @@
 
 Cofre updates itself from GitHub: the APKs are GitHub Release assets and the update feed is a JSON file on `main`. No update server, account or store is involved.
 
-**State (2026-11-11):** `scripts/release.py` is built and a full local dry run passed: signed with a throwaway key, verified, unpublished. Nothing is released yet. The signing key doesn't exist yet: `setup` creates it before the first release.
-
 "Release" means a GitHub Release **and** the feed on `main`. A merged PR alone isn't a release; an APK uploaded anywhere else is invisible to installed apps.
 
 ## How installed apps update
