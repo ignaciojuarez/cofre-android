@@ -38,7 +38,8 @@ prompts, upstream history, and other runs.
 Runbooks, roadmap, provenance, security reporting and dated compatibility
 observations are held constant. The runtime runbook remains in every set. Use
 three runs per set with a clean Codex home, fresh process and separate detached
-worktree. Use GPT-6.2-Sol medium. Shuffle the run order, allow two active
+worktree backed by a private, shallow Git store. Use GPT-6.2-Sol medium. Shuffle
+the run order, allow two active
 replicates, and cap each at 25 minutes. A timed-out run scores zero.
 
 ## Rubric

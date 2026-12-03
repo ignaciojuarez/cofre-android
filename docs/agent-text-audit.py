@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import random
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -178,10 +179,16 @@ def audit(log, work, docs):
             "leaks": leaks, "usage": usage}
 
 
-def replicate(repo, revision, label, trial, out, prompt):
+def replicate(fixture, revision, label, trial, out, prompt):
     work = out / f"trial-{trial}"
     home = out / f"home-{trial}"
+    repo = out / f"store-{trial}"
     home.mkdir()
+    repo.mkdir()
+    git(repo, "init", "--bare", "-q")
+    git(repo, "fetch", "-q", "--depth=1", "--no-tags", "--no-write-fetch-head",
+        fixture.as_uri(), revision)
+    git(repo, "update-ref", "--no-deref", "HEAD", revision)
     git(repo, "worktree", "add", "-q", "--detach", work, revision)
     try:
         docs = [f for f in git(work, "ls-files").decode().splitlines()
@@ -222,6 +229,7 @@ def replicate(repo, revision, label, trial, out, prompt):
         return record
     finally:
         git(repo, "worktree", "remove", "--force", work)
+        shutil.rmtree(repo)
 
 
 def grade(records, out, task, rubric):
