@@ -11,6 +11,7 @@ captures/
 # Outputs and secrets
 *.apk
 *.aab
+*.so
 *.keystore
 *.jks
 secrets.properties
