@@ -19,4 +19,4 @@ Why native: Android handhelds have capable GPUs and a built-in pad, and Minecraf
 | 4 | First signed release that updates itself | 🔜 pipeline built, key and first release pending |
 | 5 | Handheld polish, then Controlify and Distant Horizons | 🔜 after milestone 3 |
 
-Open work lives in [GitHub Issues](https://github.com/ignaciojuarez/cofre-android/issues), labelled `waiting`, `later` or `needs-owner`. Decisions and history live in PR descriptions.
+Open work lives in [GitHub Issues](https://github.com/ignaciojuarez/cofre-android/issues), labelled `waiting` or `later`. Decisions and history live in PR descriptions.
