@@ -54,44 +54,33 @@ Forks must use their own key, application ID and feed URL.
 
 Requires Python 3.9+, Android Studio's JDK (as `scripts/gradle.sh` uses), the Android SDK build-tools, `gh auth login`, and the pinned natives (`scripts/natives/fetch.sh <cofre.natives>`).
 
+Set `version` and `code` for the next release, `notes` to its notes file, and
+`release_dir` to a new directory outside the repo.
+
 ```sh
 git fetch origin && git switch --detach origin/main
-python3 scripts/release.py build --version 0.1.0-alpha.1 --code 2 \
-  --notes ~/cofre-notes.txt --output ~/CofreReleases/0.1.0-alpha.1
+python3 scripts/release.py build --version "$version" --code "$code" \
+  --notes "$notes" --output "$release_dir"
 # install the APK over the previous release on a device and check it, then:
-python3 scripts/release.py publish ~/CofreReleases/0.1.0-alpha.1
+python3 scripts/release.py publish "$release_dir"
 ```
 
-**`build`** publishes nothing. It:
-1. Requires a clean checkout whose HEAD is `origin/main` (after a fetch), a new output directory outside the repo, and a `--code` above the public feed's, every feed ever on `main` and every release tag's (`versionCode N` in its message).
-2. Runs `scripts/gradle.sh :app:assembleRelease` with the version as Gradle properties and the key from the Keychain as `COFRE_KEYSTORE`/`COFRE_KEYSTORE_PASSWORD` (no configuration cache, so the password isn't kept under `.gradle/`).
-3. Copies the APK to `Cofre-v<version>.apk`, then verifies it:
-   - `apksigner`: one signer, the certificate in `updates/signing-certificate.txt`;
-   - `zipalign -c -P 16`: 16 KB-aligned native libraries;
-   - `aapt2 dump badging`: `com.ignacio.cofre` with the requested version code and name;
-   - the natives are inside: `libcofre.so`, `libcofrevk.so`, `liblwjgl.so` and the JRE.
-4. Writes `SHA256SUMS`, `latest.json` (the feed), `notes.txt` and `release.json` (commit, tag, file names).
+**`build`** verifies the signed APK and writes it alongside the feed, checksums,
+notes and build metadata. Install that APK for the device check.
 
 `--allow-dirty` skips the checkout checks for a local dry run and marks the output unpublishable. `--keystore`, `--certificate` and a `COFRE_KEYSTORE_PASSWORD` already set in the environment point it at a throwaway test key.
 
-**`publish`**:
-1. Re-checks the checksums, and that HEAD is still the build's commit and `origin/main`.
-2. Refuses if the tag or release exists, or if the feed or a tag already used `--code`.
-3. Tags the commit `v<version>` (annotated: `versionCode N`), pushes the tag, and runs `gh release create --verify-tag` with the APK and `SHA256SUMS`. Versions with a `-` part are marked pre-release.
-4. Downloads the public APK again and checks its size and SHA-256.
-5. Only then copies `latest.json` to `updates/latest.json`, commits it alone (`[FEATURE] Offer Cofre <version> to installed apps`) and pushes it to `main`.
+**`publish`** checks the public APK before advancing the live feed. Confirm
+both are reachable after it completes.
 
 If the feed push fails after the release exists, `publish` prints the exact commands to finish. Never rebuild or re-upload for that.
 
-**Rules:**
-- `--code` always increases. Release builds start at 2, above the default `1` of local builds.
-- Tags and assets are never replaced. To fix a release, ship a new version.
-- Turn on release immutability in the GitHub repo settings, so even the maintainer can't swap a published APK.
-- Keep keystores, passwords and APKs out of git.
+To fix a release, ship a new version. Turn on release immutability in the
+GitHub repo settings.
 
 ## Still unqualified
 
-- The first public release, and the first `setup` with the real key.
+- The first public release beyond the signed alphas.
 - An installed N → N+1 update on a real device (Odin 3): download, checks, the installer prompt, and that instances and settings survive.
 - Obtainium installing and updating Cofre.
 - Interrupted downloads, no network, low storage, and a device below `minSdk`.
