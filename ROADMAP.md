@@ -16,7 +16,7 @@ Why native: Android handhelds have capable GPUs and a built-in pad, and Minecraf
 | 1 | Launcher, design system, mod browser, accounts, instances, mod folders | ✅ built and emulator-tested |
 | 2 | Runtime: Java 25, natives, GLFW shim, NeoForge install and launch | ✅ boots to Minecraft's Vulkan device check on the emulator |
 | 3 | First frame and modded play on the Odin 3 | ⏳ waiting on the device |
-| 4 | First signed release that updates itself | 🔜 pipeline built, key and first release pending. Before the first public release, decide on Google's developer verification for sideloaded apps (2027) |
+| 4 | First signed release that updates itself | 🔜 signed alphas and feed published, real-device update still to verify. Before the first public release, decide on Google's developer verification for sideloaded apps (2027) |
 | 5 | Handheld polish, then Controlify and Distant Horizons | 🔜 after milestone 3 |
 
 Open work lives in [GitHub Issues](https://github.com/ignaciojuarez/cofre-android/issues), labelled `waiting` or `later`. Decisions and history live in PR descriptions.

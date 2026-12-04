@@ -18,4 +18,4 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
       # The GLFW shim test downloads Minecraft's client jar from Mojang.
       - name: Tests, screenshots, lint, debug APK
-        run: ./gradlew --console=plain :core:kit:test :runtime:glfw-shim:test testDebugUnitTest verifyRoborazziDebug lintDebug assembleDebug
+        run: JAVA_HOME_OVERRIDE="$JAVA_HOME" scripts/test.sh
