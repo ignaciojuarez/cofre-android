@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accounts_add">Add account</string>
+    <string name="accounts_owns_game">Microsoft account · owns Java Edition</string>
+    <string name="signin_retry">Try again</string>
+    <string name="signin_done">Signed in as %1$s</string>
+    <string name="signin_expired">That sign-in took too long. Try again.</string>
+    <string name="signin_other_account">You signed in as %1$s, a different Microsoft account. The original account was kept: sign in again with that account.</string>
+    <string name="signin_error_no_xbox">This Microsoft account has no Xbox profile yet. Sign in once at xbox.com, then try again.</string>
+    <string name="signin_error_region">Xbox Live isn\'t available in this account\'s country or region.</string>
+    <string name="signin_error_adult">This Xbox account needs adult verification. Finish it at xbox.com, then try again.</string>
+    <string name="signin_error_child">This is a child account. An adult needs to add it to a Microsoft family first.</string>
+    <string name="signin_error_no_minecraft">This Microsoft account doesn\'t own Minecraft: Java Edition.</string>
+    <string name="signin_error_app">Minecraft hasn\'t approved this build\'s sign-in yet.</string>
+    <string name="signin_error_xbox">Xbox refused the sign-in (code %1$s).</string>
+    <string name="signin_error_rejected">Microsoft didn\'t accept the sign-in. Sign in again.</string>
+    <string name="signin_error_network">Microsoft or Minecraft didn\'t answer (%1$s). Try again in a moment.</string>
+    <string name="signin_error_offline">Couldn\'t reach Microsoft. Check your connection and try again.</string>
+    <string name="signin_error_invalid">Microsoft sent an unexpected answer. Try again.</string>
+</resources>

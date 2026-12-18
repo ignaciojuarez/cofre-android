@@ -2,7 +2,6 @@ package com.ignacio.cofre.runtime.launch
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
-import android.content.pm.ApplicationInfo
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -79,9 +78,7 @@ class GameLaunch(private val context: Context, val files: GameFiles = GameFiles(
         val killedAs = if (record == null) exitInfo(since)?.let(::killedAs) else null
         val report = GameExitReport.diagnose(record?.code ?: KILLED, crash?.readText(), log, gameDir.name, killedAs = killedAs)
         return GameExit(record, report).also {
-            // The summary's clue is a raw game-log line (a server address, chat): only debuggable builds log it.
-            val summary = if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) " ${it.summary}" else ""
-            Log.i(TAG, "[Cofre] diagnosis code=${record?.code} killedAs=$killedAs reason=${it.report.reason}$summary")
+            Log.i(TAG, "[Cofre] diagnosis code=${record?.code} killedAs=$killedAs reason=${it.report.reason}")
         }
     }
 
@@ -102,7 +99,7 @@ class GameLaunch(private val context: Context, val files: GameFiles = GameFiles(
          * killer, or Cofre's own update. Anything else (a native crash, say) is left to the log.
          */
         internal fun killedAs(reason: Int): ExitReason? = when (reason) {
-            ApplicationExitInfo.REASON_USER_REQUESTED -> ExitReason.Quit
+            ApplicationExitInfo.REASON_USER_REQUESTED -> ExitReason.ClosedFromRecents
             ApplicationExitInfo.REASON_LOW_MEMORY -> ExitReason.Memory
             ApplicationExitInfo.REASON_PACKAGE_UPDATED -> ExitReason.Updated
             else -> null

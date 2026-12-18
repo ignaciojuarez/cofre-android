@@ -187,7 +187,12 @@ class LogsTest {
     }
     @Test fun androidsExitReasonExplainsAKillWithNoClue() {
         val log = "[12:01] [Render thread/INFO]: Loaded 4 shaders"
-        assertEquals(ExitReason.Quit, GameExitReport.diagnose(-9, log = log, killedAs = ExitReason.Quit).reason)
+        val recents = GameExitReport.diagnose(-9, log = log, killedAs = ExitReason.Quit)
+        assertEquals(ExitReason.ClosedFromRecents, recents.reason); assertFalse(recents.cleanQuit); assertEquals("Minecraft closed", recents.title)
+        // A log that reached "Stopping!" saved the world before Android ended the process: that's a verified quit.
+        val saved = GameExitReport.diagnose(-9, log = "$log\n[Server thread/INFO]: Stopping!", killedAs = ExitReason.Quit)
+        assertEquals(ExitReason.Quit, saved.reason); assertTrue(saved.cleanQuit)
+        assertTrue(GameExitReport.diagnose(0).cleanQuit)
         val lmk = GameExitReport.diagnose(-9, log = log, killedAs = ExitReason.Memory)
         assertEquals(ExitReason.Memory, lmk.reason); assertEquals("Android ran low on memory and closed the game.", lmk.explanation)
         val updated = GameExitReport.diagnose(-9, log = log, killedAs = ExitReason.Updated)

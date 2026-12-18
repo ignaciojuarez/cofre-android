@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.ignacio.cofre.AppGraph
 import com.ignacio.cofre.R
+import com.ignacio.cofre.ui.instances.Library
 import com.ignacio.cofre.kit.common.Loader
 import com.ignacio.cofre.kit.common.Target
 import com.ignacio.cofre.kit.downloads.DownloadItem
@@ -178,7 +179,8 @@ class FoldersModel(private val graph: AppGraph, private val scope: CoroutineScop
                 val folder = store.get(id)
                 val file = graph.scratch("folder.mrpack")
                 val dir = store.directory(folder)
-                val build = folder.loaderVersion ?: graph.library.neoForgeVersions.firstOrNull()?.takeIf { folder.playable }
+                // "Any build" means the runtime's pin, not the newest build the server happens to list.
+                val build = folder.loaderVersion ?: Library.handheld.loaderVersion.takeIf { folder.playable }
                 InstanceStore.lock(dir).withLock { FolderExport.write(dir, folder, build, graph.modrinth, file) }
                 graph.onIo { graph.moveToDocument(file, uri) }
                 mutable.update { it.copy(message = graph.context.getString(R.string.folders_exported, folder.name)) }

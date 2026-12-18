@@ -2,6 +2,7 @@ package com.ignacio.cofre.kit.mods
 
 import com.ignacio.cofre.kit.common.ContentKind
 import com.ignacio.cofre.kit.common.Loader
+import com.ignacio.cofre.kit.modrinth.Modrinth
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
@@ -60,14 +61,51 @@ class ResolverTest {
         val catalog = mapOf("a" to listOf(candidate("a", deps = listOf(dep("opt", Relation.Optional), dep("lib")))), "lib" to listOf(candidate("lib", deps = listOf(dep("opt")))), "opt" to listOf(candidate("opt")))
         val plan = resolver(catalog).plan("a"); assertEquals(listOf("lib", "opt"), plan.required.map { it.projectId }); assertTrue(plan.optional.isEmpty())
     }
-    @Test fun stableWinsAndInvalidRootPinFallsBack() = runBlocking {
+    @Test fun stableWinsAndAPickedVersionIsInstalledExactlyOrExplained() = runBlocking {
         val builds = listOf(candidate("a", channel = VersionChannel.Beta, version = "3"), candidate("a", game = "1.20.1", version = "2"), candidate("a"))
-        assertEquals("a-1", resolver(mapOf("a" to builds)).plan("a", "a-2").target?.versionId)
+        assertEquals("a-1", resolver(mapOf("a" to builds)).plan("a").target?.versionId, "no pick: the newest stable")
         assertEquals("a-3", resolver(mapOf("a" to builds)).plan("a", "a-3").target?.versionId)
+        // A picked build for another game never turns into a different build.
+        val wrongGame = resolver(mapOf("a" to builds)).plan("a", "a-2")
+        assertNull(wrongGame.target)
+        val block = assertIs<PlanBlock.MissingBuild>(wrongGame.blocked)
+        assertTrue("1.20.1" in block.reason && "26.2" in block.reason, block.reason)
     }
-    @Test fun loaderBuildPreferredOverPackAndPinnedWrongLoaderFallsBack() = runBlocking {
+    @Test fun loaderBuildPreferredOverPackAndAPickedWrongLoaderSaysWhy() = runBlocking {
         val builds = listOf(candidate("a", loaders = emptyList(), version = "zip"), candidate("a", loaders = listOf(Loader.Forge), version = "forge"), candidate("a", version = "neo"))
-        assertEquals("a-neo", resolver(mapOf("a" to builds)).plan("a", "a-forge").target?.versionId)
+        assertEquals("a-neo", resolver(mapOf("a" to builds)).plan("a").target?.versionId)
+        val block = assertIs<PlanBlock.MissingBuild>(resolver(mapOf("a" to builds)).plan("a", "a-forge").blocked)
+        assertTrue("Forge" in block.reason && "NeoForge" in block.reason, block.reason)
+    }
+    @Test fun aPickedOlderVersionIsInstalledNotTheNewest() = runBlocking {
+        val builds = listOf(candidate("a", version = "3"), candidate("a", version = "2"), candidate("a", version = "1"))
+        assertEquals("a-2", resolver(mapOf("a" to builds)).plan("a", "a-2").target?.versionId)
+    }
+    @Test fun aPickedVersionMissingFromTheListIsLookedUpById() = runBlocking {
+        val old = candidate("a", version = "0")
+        val resolver = ModResolver(versionById = { if (it == "a-0") old else null }) { listOf(candidate("a", version = "1")) }
+        assertEquals("a-0", resolver.plan("a", "a-0").target?.versionId)
+        val gone = assertIs<PlanBlock.MissingBuild>(resolver.plan("a", "a-9").blocked)
+        assertEquals("That version is no longer available", gone.reason)
+    }
+    @Test fun dataPacksTakeTheZipAndSkipJarOnlyBuilds() = runBlocking {
+        val both = Modrinth.Version("v2", "dp", versionNumber = "2", gameVersions = listOf("26.2"), loaders = listOf("datapack", "neoforge"),
+            files = listOf(Modrinth.File(url = "https://cdn/dp-2.jar", filename = "dp-2.jar", primary = true), Modrinth.File(url = "https://cdn/dp-2.zip", filename = "dp-2.zip")))
+        assertEquals("dp-2.zip", ModCandidate.from(both, kind = ContentKind.DataPacks).filename)
+        assertEquals("dp-2.jar", ModCandidate.from(both).filename, "a mod takes the jar")
+        val jarOnly = ModCandidate("dp", "v3", "DP", "3", listOf("26.2"), listOf(Loader.NeoForge), filename = "dp-3.jar")
+        val zip = ModCandidate.from(both, kind = ContentKind.DataPacks)
+        val plan = resolver(mapOf("dp" to listOf(jarOnly, zip)), kind = ContentKind.DataPacks).plan("dp")
+        assertEquals("v2", plan.target?.versionId)
+        assertIs<PlanBlock.MissingBuild>(resolver(mapOf("dp" to listOf(jarOnly, zip)), kind = ContentKind.DataPacks).plan("dp", "v3").blocked, "a picked jar never goes into a world")
+    }
+    @Test fun updatesFollowOneChannelPolicyAndABetaNeverHidesARelease() {
+        val current = candidate("a", version = "1")
+        val newestFirst = listOf(candidate("a", channel = VersionChannel.Beta, version = "3"), candidate("a", version = "2"), current, candidate("a", channel = VersionChannel.Alpha, version = "4"))
+        assertEquals("a-2", ModUpdates.candidate(current, newestFirst)?.versionId)
+        assertEquals("a-3", ModUpdates.candidate(current, newestFirst, includeBeta = true)?.versionId)
+        assertFalse(ModUpdates.allows(VersionChannel.Release, VersionChannel.Alpha, includeBeta = true), "never alpha by setting")
+        assertTrue(ModUpdates.allows(VersionChannel.Alpha, VersionChannel.Beta, includeBeta = false))
     }
     @Test fun requiredPinnedVersionMustExistAndConflictingPinsBlock() = runBlocking {
         val builds = listOf(candidate("lib", version = "1"), candidate("lib", version = "2"))

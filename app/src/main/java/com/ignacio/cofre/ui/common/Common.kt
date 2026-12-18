@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ignacio.cofre.R
 import com.ignacio.cofre.design.BlockButton
+import com.ignacio.cofre.design.BlockRow
+import com.ignacio.cofre.design.Chevron
 import com.ignacio.cofre.design.BlockSheet
 import com.ignacio.cofre.design.ButtonRole
 import com.ignacio.cofre.design.CofreText
@@ -105,16 +107,40 @@ fun ConfirmSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BlockSheet(onDismiss, modifier, hugsContent = true) {
+    BlockSheet(
+        onDismiss,
+        modifier,
+        hugsContent = true,
+        scrollable = true,
+        footer = {
+            BlockButton(stringResource(R.string.cancel), onDismiss, Modifier.weight(1f))
+            BlockButton(confirm, { onConfirm(); onDismiss() }, Modifier.weight(1f), role = ButtonRole.Danger)
+        },
+    ) {
         SheetHeader(title, onDismiss)
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CofreText(message, CofreTheme.type.body, color = CofreTheme.colors.inkSoft)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BlockButton(stringResource(R.string.cancel), onDismiss, Modifier.weight(1f))
-                BlockButton(confirm, { onConfirm(); onDismiss() }, Modifier.weight(1f), role = ButtonRole.Danger)
-            }
-        }
+        CofreText(message, CofreTheme.type.body, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = CofreTheme.colors.inkSoft)
     }
+}
+
+/** The row that opens a picker sheet: [title] over the current [value], with a chevron. */
+@Composable
+fun PickerRow(
+    title: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    glyph: PixelGlyph? = null,
+    enabled: Boolean = true,
+) {
+    BlockRow(
+        title,
+        modifier,
+        subtitle = value,
+        dimmed = !enabled,
+        onClick = onClick.takeIf { enabled },
+        leading = glyph?.let { { PixelIcon(it, size = 22.dp) } },
+        trailing = { Chevron() },
+    )
 }
 
 /** Muted caption text under a section. */

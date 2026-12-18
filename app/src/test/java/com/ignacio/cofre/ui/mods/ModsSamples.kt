@@ -116,7 +116,7 @@ internal object ModsSamples {
     val folderInfo = FolderInfo(folder, listOf(survival, creative), mods = 42)
 
     /** Browse badges: Sodium is in the folder, FerriteCore has an update. */
-    val inFolder: Map<String, String?> = mapOf(sodium.id to null, "uXXizFIs" to "9.0.1")
+    val inFolder: Map<String, FolderStatus> = mapOf(sodium.identity to FolderStatus(), results.first { it.id == "uXXizFIs" }.identity to FolderStatus("9.0.1"))
 
     val shared = SharedPrompt(SharedChange.Update, "FerriteCore", "Survival mods", survival, listOf("Creative test")) {}
 

@@ -21,9 +21,17 @@ internal object GlfwKeys {
     const val A = 65
     const val S = 83
     const val D = 68
+    const val T = 84
+    const val DIGIT_1 = 49
     const val F5 = 294
     const val LEFT_SHIFT = 340
     const val LEFT_CONTROL = 341
+
+    // Cofre Touch's gesture keys (CofreTouch.java): nobody binds them and phone keyboards don't have them.
+    const val INSERT = 260 // attack button
+    const val SCROLL_LOCK = 281 // world hold
+    const val PRINT_SCREEN = 283 // use button
+    const val PAUSE = 284 // world tap
 
     private val map = HashMap<Int, Int>().apply {
         for (i in 0..25) put(KeyEvent.KEYCODE_A + i, 65 + i)
@@ -67,7 +75,9 @@ internal object GlfwKeys {
 
 /**
  * Built-in controller support: turns gamepad input into the keyboard and mouse events Minecraft
- * already understands, so the game is playable with no mods.
+ * already understands, so the game is playable with no mods. The pad also goes to the GLFW shim as
+ * joystick 0 ([PadState]); once a controller mod reads it there (claims it), this mapping releases
+ * what it holds and steps aside until the pad disconnects.
  *
  *   left stick → WASD          right stick → mouse look     R2 → attack (left click)   L2 → use (right click)
  *   A → jump (Space)           B / Start → Escape           X → drop (Q)               Y → inventory (E)
@@ -77,6 +87,8 @@ internal object GlfwKeys {
  */
 internal class GamepadMapper(private val inMenu: () -> Boolean) {
     private val held = HashSet<Int>() // GLFW keys / mouse buttons (as -1 - button) we've pressed
+    private val pad = PadState()
+    private var deviceId = NO_DEVICE // the pad joystick 0 shows: the last one used
     private var hatX = 0 // the hat's last direction per axis: -1, 0, 1
     private var hatY = 0
     private var lookX = 0f
@@ -105,10 +117,46 @@ internal class GamepadMapper(private val inMenu: () -> Boolean) {
     fun handles(event: MotionEvent): Boolean =
         event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.action == MotionEvent.ACTION_MOVE
 
+    /** Connected pads changed (and at start): joystick 0 follows the current one, or goes away with the last. */
+    fun refresh() {
+        val ids = InputDevice.getDeviceIds().filter { isPad(InputDevice.getDevice(it)) }
+        if (deviceId in ids) return
+        releaseAll()
+        deviceId = ids.firstOrNull() ?: NO_DEVICE
+        pad.reset()
+        publish()
+    }
+
+    private fun isPad(device: InputDevice?): Boolean = device != null && !device.isVirtual &&
+        (device.supportsSource(InputDevice.SOURCE_GAMEPAD) || device.supportsSource(InputDevice.SOURCE_JOYSTICK))
+
+    private fun follow(device: Int) {
+        if (device == deviceId) return
+        deviceId = device
+        pad.reset()
+    }
+
+    private fun publish() {
+        val name = InputDevice.getDevice(deviceId)?.name
+        if (deviceId == NO_DEVICE || name == null) GameBridge.setGamepad(null, pad.buttons, pad.axes, 0)
+        else GameBridge.setGamepad(name.toByteArray(), pad.buttons, pad.axes, pad.hat)
+    }
+
+    /** A controller mod reads the pad itself: let go of everything we hold and map nothing more. */
+    private fun claimed(): Boolean {
+        if (!GameBridge.gamepadClaimed()) return false
+        if (held.isNotEmpty() || looking) releaseKeys()
+        return true
+    }
+
     /** Returns true when the event was a controller button we map. */
     fun onKey(event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
         if (down && event.repeatCount > 0) return true
+        follow(event.deviceId)
+        val padButton = pad.key(event.keyCode, down)
+        if (padButton) publish()
+        if (claimed()) return padButton
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> key(GlfwKeys.SPACE, down)
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_START -> key(GlfwKeys.ESCAPE, down)
@@ -128,6 +176,16 @@ internal class GamepadMapper(private val inMenu: () -> Boolean) {
     }
 
     fun onMotion(event: MotionEvent) {
+        follow(event.deviceId)
+        pad.motion(
+            event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y),
+            event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ),
+            maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE)),
+            maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS)),
+            event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y),
+        )
+        publish()
+        if (claimed()) return
         val x = deadzone(event.getAxisValue(MotionEvent.AXIS_X))
         val y = deadzone(event.getAxisValue(MotionEvent.AXIS_Y))
         stickKey(GlfwKeys.D, x, positive = true)
@@ -152,8 +210,16 @@ internal class GamepadMapper(private val inMenu: () -> Boolean) {
         hatY = hat(event.getAxisValue(MotionEvent.AXIS_HAT_Y), hatY, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
     }
 
-    /** Releases everything held (focus lost): no stuck keys when the game comes back. */
+    /** Releases everything held (focus lost): no stuck keys or joystick buttons when the game comes back. */
     fun releaseAll() {
+        releaseKeys()
+        if (deviceId != NO_DEVICE) {
+            pad.reset()
+            publish()
+        }
+    }
+
+    private fun releaseKeys() {
         for (code in held.toList()) if (code >= 0) key(code, false) else button(-1 - code, false)
         lookX = 0f
         lookY = 0f
@@ -218,12 +284,102 @@ internal class GamepadMapper(private val inMenu: () -> Boolean) {
     private fun curve(v: Float) = v * abs(v)
 
     private companion object {
+        const val NO_DEVICE = -1
         const val LEFT_BUTTON = 0
         const val RIGHT_BUTTON = 1
         const val DEADZONE = 0.15f
         const val PRESS_AT = 0.5f
         const val RELEASE_AT = 0.35f
         const val LOOK_SPEED = 1400f // pixels per second at full tilt
+    }
+}
+
+/**
+ * The pad as GLFW's joystick 0 sees it (GLFWgamepadstate): buttons in GLFW_GAMEPAD_BUTTON_* order, axes in
+ * GLFW_GAMEPAD_AXIS_* order (Y down, triggers -1 at rest to 1), and the d-pad as hat bits. A d-pad may arrive as keys
+ * or as hat axes; either presses it.
+ */
+internal class PadState {
+    val buttons = ByteArray(BUTTONS)
+    val axes = FloatArray(AXES)
+    var hat = 0
+        private set
+    private var keyDpad = 0 // GLFW_HAT_* bits from d-pad keys
+    private var axisDpad = 0 // and from the hat axes
+    private var analogLeft = -1f
+    private var analogRight = -1f
+    private var digitalLeft = false // L2/R2 as keys (pads without analog triggers)
+    private var digitalRight = false
+
+    init {
+        reset()
+    }
+
+    fun reset() {
+        buttons.fill(0)
+        axes.fill(0f)
+        keyDpad = 0
+        axisDpad = 0
+        analogLeft = -1f
+        analogRight = -1f
+        digitalLeft = false
+        digitalRight = false
+        update()
+    }
+
+    /** Returns whether [keyCode] is a pad button. */
+    fun key(keyCode: Int, down: Boolean): Boolean {
+        val dpad = DPAD[keyCode]
+        when {
+            dpad != null -> keyDpad = if (down) keyDpad or dpad else keyDpad and dpad.inv()
+            keyCode == KeyEvent.KEYCODE_BUTTON_L2 -> digitalLeft = down
+            keyCode == KeyEvent.KEYCODE_BUTTON_R2 -> digitalRight = down
+            else -> buttons[BUTTON[keyCode] ?: return false] = if (down) 1 else 0
+        }
+        update()
+        return true
+    }
+
+    /** Sticks, triggers (0..1) and hat axes (-1..1) from a joystick motion event. */
+    fun motion(x: Float, y: Float, z: Float, rz: Float, leftTrigger: Float, rightTrigger: Float, hatX: Float, hatY: Float) {
+        axes[0] = x
+        axes[1] = y
+        axes[2] = z
+        axes[3] = rz
+        analogLeft = leftTrigger.coerceIn(0f, 1f) * 2 - 1
+        analogRight = rightTrigger.coerceIn(0f, 1f) * 2 - 1
+        axisDpad = (if (hatY < -0.5f) UP else 0) or (if (hatX > 0.5f) RIGHT else 0) or
+            (if (hatY > 0.5f) DOWN else 0) or (if (hatX < -0.5f) LEFT else 0)
+        update()
+    }
+
+    private fun update() {
+        axes[4] = if (digitalLeft) 1f else analogLeft
+        axes[5] = if (digitalRight) 1f else analogRight
+        hat = keyDpad or axisDpad
+        buttons[11] = if (hat and UP != 0) 1 else 0
+        buttons[12] = if (hat and RIGHT != 0) 1 else 0
+        buttons[13] = if (hat and DOWN != 0) 1 else 0
+        buttons[14] = if (hat and LEFT != 0) 1 else 0
+    }
+
+    companion object {
+        const val BUTTONS = 15
+        const val AXES = 6
+        const val UP = 1
+        const val RIGHT = 2
+        const val DOWN = 4
+        const val LEFT = 8
+        private val DPAD = mapOf(
+            KeyEvent.KEYCODE_DPAD_UP to UP, KeyEvent.KEYCODE_DPAD_RIGHT to RIGHT,
+            KeyEvent.KEYCODE_DPAD_DOWN to DOWN, KeyEvent.KEYCODE_DPAD_LEFT to LEFT,
+        )
+        private val BUTTON = mapOf(
+            KeyEvent.KEYCODE_BUTTON_A to 0, KeyEvent.KEYCODE_BUTTON_B to 1, KeyEvent.KEYCODE_BUTTON_X to 2,
+            KeyEvent.KEYCODE_BUTTON_Y to 3, KeyEvent.KEYCODE_BUTTON_L1 to 4, KeyEvent.KEYCODE_BUTTON_R1 to 5,
+            KeyEvent.KEYCODE_BUTTON_SELECT to 6, KeyEvent.KEYCODE_BUTTON_START to 7, KeyEvent.KEYCODE_BUTTON_MODE to 8,
+            KeyEvent.KEYCODE_BUTTON_THUMBL to 9, KeyEvent.KEYCODE_BUTTON_THUMBR to 10,
+        )
     }
 }
 

@@ -7,13 +7,22 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
-// The Microsoft (Azure) client ID: an untracked secrets.properties at the repo root, or -Pcofre.microsoftClientId.
-// Empty means the build shows "Sign-in isn't set up" instead of failing.
+// The Microsoft client ID, never in tracked files: -Pcofre.microsoftClientId, an untracked secrets.properties at the
+// repo root, or COFRE_MICROSOFT_CLIENT_ID. Empty means the build shows "Sign-in isn't set up" instead of failing.
 val secrets = Properties().apply {
     rootProject.file("secrets.properties").takeIf { it.isFile }?.reader()?.use { load(it) }
 }
-val microsoftClientId: String = providers.gradleProperty("cofre.microsoftClientId").orNull
-    ?: secrets.getProperty("microsoftClientId").orEmpty()
+val microsoftClientId: String = (
+    providers.gradleProperty("cofre.microsoftClientId").orNull
+        ?: secrets.getProperty("microsoftClientId")
+        ?: providers.environmentVariable("COFRE_MICROSOFT_CLIENT_ID").orNull
+        ?: ""
+    ).filter { it.isLetterOrDigit() || it in "._-" } // as Cofre iOS: nothing that could break out of BuildConfig or the manifest
+
+// A 16-hex Live ID signs in like Cofre iOS (Live XAL), coming back on ms-xal-<id>://auth; an Azure app ID uses
+// PKCE on cofre://auth. Must match AuthMode.callbackUri in core/kit.
+val microsoftRedirectScheme: String =
+    if (Regex("[0-9a-fA-F]{16}").matches(microsoftClientId)) "ms-xal-${microsoftClientId.lowercase()}" else "cofre"
 
 // Releases (scripts/release.py, docs/updates.md) pass -Pcofre.versionCode/-Pcofre.versionName, and the signing key
 // as COFRE_KEYSTORE (path) and COFRE_KEYSTORE_PASSWORD (store and key). Without them the release APK is unsigned.
@@ -30,8 +39,9 @@ android {
         versionCode = providers.gradleProperty("cofre.versionCode").map(String::toInt).getOrElse(1)
         versionName = providers.gradleProperty("cofre.versionName").getOrElse("0.1.0")
         ndk { abiFilters += "arm64-v8a" }
-        buildConfigField("String", "MICROSOFT_CLIENT_ID", "\"${microsoftClientId.replace("\"", "")}\"")
-        buildConfigField("String", "MICROSOFT_REDIRECT_URI", "\"cofre://auth\"")
+        buildConfigField("String", "MICROSOFT_CLIENT_ID", "\"$microsoftClientId\"")
+        buildConfigField("String", "MICROSOFT_REDIRECT_URI", "\"$microsoftRedirectScheme://auth\"")
+        manifestPlaceholders["microsoftRedirectScheme"] = microsoftRedirectScheme
     }
     signingConfigs {
         if (releaseKeystore.isPresent) {

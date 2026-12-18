@@ -28,6 +28,19 @@ class ModpacksTest {
         assertEquals(12, p.files.single().projectID); assertFalse(p.files.single().required)
         assertEquals("config/a", p.overrides.single().path)
     }
+    @Test fun curseForgeFilesGoToTheirClassesFolder() {
+        assertEquals("mods", Modpacks.curseForgeFolder(6)); assertEquals("mods", Modpacks.curseForgeFolder(null)); assertEquals("mods", Modpacks.curseForgeFolder(999))
+        assertEquals("resourcepacks", Modpacks.curseForgeFolder(12)); assertEquals("shaderpacks", Modpacks.curseForgeFolder(6552))
+        assertEquals("datapacks", Modpacks.curseForgeFolder(6945), "no world yet")
+        assertEquals("saves/Island/datapacks", Modpacks.curseForgeFolder(6945, "Island"))
+        val p = Modpacks.inspect(zip(mapOf("manifest.json" to """{"name":"CF","minecraft":{"version":"26.2","modLoaders":[{"id":"neoforge-26.2.0.93","primary":true}]},"files":[{"projectID":12,"fileID":34}]}""", "overrides/saves/Island/level.dat" to "x", "overrides/saves/Island/region/r.0.0.mca" to "y"), "cf.zip"))
+        assertEquals("Island", Modpacks.plan(p).world)
+    }
+    @Test fun modrinthOptionalClientFilesAreNotRequired() {
+        val files = """[{"path":"mods/a.jar","hashes":{"sha1":"${"a".repeat(40)}"},"downloads":["https://cdn.example/a.jar"],"env":{"client":"optional"}},{"path":"mods/b.jar","hashes":{"sha1":"${"b".repeat(40)}"},"downloads":["https://cdn.example/b.jar"],"env":{"client":"required"}}]"""
+        val p = Modpacks.inspect(zip(mapOf("modrinth.index.json" to index(files = files))))
+        assertEquals(mapOf("mods/a.jar" to false, "mods/b.jar" to true), p.files.associate { it.path to it.required })
+    }
     @Test fun rejectsWrongTargetWithTypedReasons() {
         val old = Modpacks.inspect(zip(mapOf("modrinth.index.json" to index("1.21.1"))))
         assertEquals(PackRejected.Reason.GameVersion("1.21.1"), assertFailsWith<PackRejected> { Modpacks.plan(old) }.reason)

@@ -72,6 +72,10 @@ abstract class RuntimeAssets : DefaultTask() {
     @get:Internal
     abstract val natives: Property<File>
 
+    /** Cofre Touch (scripts/cofre-touch.sh), as runtime/cofre-touch.jar; TouchMod installs it into instances. */
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NONE)
+    abstract val touchJar: ConfigurableFileCollection
+
     @get:Input
     abstract val release: Property<Boolean>
 
@@ -84,6 +88,8 @@ abstract class RuntimeAssets : DefaultTask() {
         if (release.get() && (jre.none { it.isFile } || !natives.resolve("lib").isDirectory)) {
             throw GradleException("A release build needs the JRE and the game's natives: run scripts/natives/fetch.sh ${natives.name}")
         }
+        val touch = touchJar.files.firstOrNull { it.isFile }
+        if (touch == null && release.get()) throw GradleException("A release build needs Cofre Touch: run scripts/cofre-touch.sh")
         val legalOut = outputDir.get().asFile.resolve("legal")
         legalOut.deleteRecursively()
         legal.get().forEach { (name, path) ->
@@ -95,6 +101,7 @@ abstract class RuntimeAssets : DefaultTask() {
         out.deleteRecursively()
         out.mkdirs()
         jars.forEach { it.copyTo(out.resolve(it.name)) }
+        touch?.copyTo(out.resolve("cofre-touch.jar"))
         val tarball = jre.files.firstOrNull { it.isFile } ?: return
         tarball.copyTo(out.resolve("jre-25.tar.xz"))
         val digest = MessageDigest.getInstance("SHA-256")
@@ -115,6 +122,19 @@ val nativesDir = rootProject.layout.projectDirectory.dir(".work/natives/$natives
 val releaseJre = File(nativesDir, "jre25-android-arm64.tar.xz")
 val jreOverride = providers.gradleProperty("cofre.jre").map { file(it) }
 
+// Cofre Touch, rebuilt only when its sources change. The script caches its hash-checked downloads in
+// .work/cofre-touch, so a checkout that built it once also builds offline. A debug build without it (offline, no JDK
+// 25) still works: the overlay then falls back to plain mouse clicks.
+val cofreTouchJar = rootProject.layout.projectDirectory.file(".work/cofre-touch/cofre-touch.jar")
+val cofreTouch = tasks.register<Exec>("cofreTouch") {
+    val root = rootProject.layout.projectDirectory
+    inputs.dir(root.dir("tools/cofre-touch")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(root.file("scripts/cofre-touch.sh")).withPathSensitivity(PathSensitivity.NONE)
+    outputs.file(cofreTouchJar)
+    commandLine(root.file("scripts/cofre-touch.sh").asFile.path)
+    isIgnoreExitValue = true
+}
+
 androidComponents {
     onVariants { variant ->
         val task = tasks.register<RuntimeAssets>("${variant.name}RuntimeAssets") {
@@ -122,6 +142,7 @@ androidComponents {
             // The natives release's license texts, and its JRE's legal/ (the one release builds bundle).
             legal.set(mapOf("natives" to File(nativesDir, "legal"), "java" to File(nativesDir, "jre25/legal")).filterValues { it.isDirectory }.mapValues { it.value.path })
             jre.from(jreOverride.orElse(releaseJre)) // a missing file: no JRE asset
+            touchJar.from(cofreTouch.map { cofreTouchJar }) // a missing file: no Cofre Touch asset
             natives.set(nativesDir)
             release.set(variant.buildType != "debug")
         }

@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        graph.accounts.refresh()
+        graph.accounts.onResume()
         graph.launcher.onResume()
         graph.updates.onResume()
     }

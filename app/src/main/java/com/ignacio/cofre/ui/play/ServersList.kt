@@ -103,17 +103,27 @@ fun ServersList(
 private fun AddServerSheet(onAdd: (String, String) -> Boolean, onDismiss: () -> Unit) {
     val name = rememberTextFieldState()
     val address = rememberTextFieldState()
-    BlockSheet(onDismiss, hugsContent = true) {
+    // Above the keyboard the body scrolls; Save stays pinned under it.
+    BlockSheet(
+        onDismiss,
+        Modifier.testTag("servers.addSheet"),
+        hugsContent = true,
+        scrollable = true,
+        footer = {
+            BlockButton(stringResource(R.string.cancel), onDismiss, Modifier.weight(1f))
+            BlockButton(
+                stringResource(R.string.servers_save),
+                { if (onAdd(name.text.toString(), address.text.toString())) onDismiss() },
+                Modifier.weight(1f).testTag("servers.save"),
+                role = ButtonRole.Primary,
+                enabled = address.text.isNotBlank(),
+            )
+        },
+    ) {
         SheetHeader(stringResource(R.string.servers_add), onDismiss)
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Field(name, stringResource(R.string.servers_name))
             Field(address, stringResource(R.string.servers_address), kind = FieldKind.Mono, placeholder = "play.example.net")
-            BlockButton(
-                stringResource(R.string.servers_save),
-                { if (onAdd(name.text.toString(), address.text.toString())) onDismiss() },
-                role = ButtonRole.Primary,
-                enabled = address.text.isNotBlank(),
-            )
             Meta(stringResource(R.string.servers_add_note))
         }
     }

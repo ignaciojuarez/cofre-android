@@ -5,7 +5,9 @@ import com.ignacio.cofre.kit.common.ContentKind
 import com.ignacio.cofre.kit.common.Target
 import com.ignacio.cofre.kit.compat.CompatibilityIssue
 import com.ignacio.cofre.kit.compat.ContentCompatibility
+import com.ignacio.cofre.kit.compat.GlRisk
 import com.ignacio.cofre.kit.compat.GlScanCache
+import com.ignacio.cofre.kit.mods.ModJarMetadata
 import com.ignacio.cofre.kit.content.ContentStore
 import com.ignacio.cofre.kit.mods.InstalledMod
 import com.ignacio.cofre.kit.common.Loader
@@ -23,9 +25,13 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import com.ignacio.cofre.kit.instances.InstanceStore
@@ -51,11 +57,19 @@ data class InstalledRow(
     val issue: CompatibilityIssue? = null,
     /** Pinned in the mod index: updates leave it alone. */
     val pinned: Boolean = false,
+    /** Where the index says the jar came from ("modrinth", "curseforge"); null when it isn't identified. */
+    val source: String? = null,
 ) {
     val key: String get() = "${item.kind}:${item.id}"
 
     /** Only jars the mod index knows (by Modrinth identity) can be pinned. */
     val pinnable: Boolean get() = mod?.projectId != null
+
+    /** Source-aware identity, as [ProjectSummary.identity]; null for a jar no catalog knows. */
+    val identity: String? get() = mod?.projectId?.let { id -> "${source ?: "modrinth"}:$id" }
+
+    /** Instant search over the name and the file name. */
+    fun matches(query: String): Boolean = query.isBlank() || item.name.contains(query.trim(), ignoreCase = true) || item.file.contains(query.trim(), ignoreCase = true)
 
     fun matches(filter: InstalledFilter): Boolean = when (filter) {
         InstalledFilter.All -> true
@@ -76,6 +90,19 @@ data class RemovalPrompt(val row: InstalledRow, val dependents: List<String>, va
 @Immutable
 data class UndoNote(val text: String, val tokens: List<ContentStore.TrashToken>)
 
+/** What Cofre can read from a jar no catalog knows (copied in by hand): its file, declared mod ids, version, size and scan. */
+@Immutable
+data class LocalDetails(
+    val row: InstalledRow,
+    val file: String,
+    val modIds: List<String>,
+    val version: String?,
+    val size: Long,
+    /** Null while the scan runs, or when the jar can't be scanned. */
+    val risk: GlRisk? = null,
+    val scanning: Boolean = true,
+)
+
 @Immutable
 data class InstalledState(
     val tab: InstalledTab = InstalledTab.Mods,
@@ -86,10 +113,13 @@ data class InstalledState(
     val removal: RemovalPrompt? = null,
     val undo: UndoNote? = null,
     val message: String? = null,
+    /** The search box over the list; filters as typed. */
+    val query: String = "",
+    val details: LocalDetails? = null,
 ) {
     val updates: Int get() = rows.count { it.update != null }
     val on: Int get() = rows.count { it.item.enabled }
-    val shown: List<InstalledRow> get() = rows.filter { it.matches(filter) }
+    val shown: List<InstalledRow> get() = rows.filter { it.matches(filter) && it.matches(query) }
     fun count(filter: InstalledFilter): Int = rows.count { it.matches(filter) }
 }
 
@@ -100,6 +130,7 @@ data class InstalledState(
  * Updates follow the folder's [gameVersion], [loader] and [includeBeta].
  */
 class InstalledModel(
+    /** Changes (toggle, remove, update) run here and finish even after the folder is switched away. */
     private val scope: CoroutineScope,
     val directory: File,
     private val modrinth: Modrinth,
@@ -112,6 +143,8 @@ class InstalledModel(
 ) {
     private val mutable = MutableStateFlow(InstalledState())
     val state: StateFlow<InstalledState> = mutable.asStateFlow()
+    /** Reads, scans and checks: [close] cancels them when Mods moves to another folder. */
+    private val work = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private val store = ContentStore(directory, folder)
     private val index = ModIndex(folder)
     private var loading: Job? = null
@@ -131,6 +164,27 @@ class InstalledModel(
 
     fun filter(filter: InstalledFilter) = mutable.update { it.copy(filter = filter) }
 
+    fun search(query: String) = mutable.update { it.copy(query = query) }
+
+    /** Stops background work for this folder; changes already started still finish. */
+    fun close() = work.cancel()
+
+    /** The local-details sheet for a jar no catalog knows: what its metadata says, its size and the OpenGL scan. */
+    fun details(row: InstalledRow) {
+        val jar = store.file(row.item)
+        work.launch {
+            val meta = withContext(io) { runCatching { ModJarMetadata.read(jar) }.getOrNull() }
+            val size = withContext(io) { jar.length() }
+            val first = LocalDetails(row, row.item.urlName, meta?.modIds.orEmpty(), meta?.version ?: row.item.version.ifBlank { null }, size, glScans.peek(jar), scanning = row.item.kind == ContentKind.Mods)
+            mutable.update { it.copy(details = first) }
+            if (!first.scanning) return@launch
+            val risk = silently { withContext(io) { glScans.scan(jar) } }
+            mutable.update { s -> s.details?.takeIf { it.row.key == row.key }?.let { s.copy(details = it.copy(risk = risk, scanning = false)) } ?: s }
+        }
+    }
+
+    fun closeDetails() = mutable.update { it.copy(details = null) }
+
     /** Pins or unpins a jar the index knows; a pinned jar shows no update. */
     fun pin(row: InstalledRow) {
         if (!row.pinnable) return
@@ -142,11 +196,14 @@ class InstalledModel(
         }
     }
 
-    /** Re-reads the files, then fills in Vulkan findings and updates in the background. */
+    /**
+     * Re-reads the files and publishes the rows at once from their metadata and already-known findings; cold OpenGL
+     * scans (which hash and read every class) and the update check fill rows in afterwards, in batches.
+     */
     fun reload() {
         loading?.cancel()
         val tab = mutable.value.tab
-        loading = scope.launch {
+        loading = work.launch {
             val rows = quietly { read(tab) }.orEmpty()
             mutable.update { it.copy(rows = rows, loading = false) }
             if (tab != InstalledTab.Mods) return@launch
@@ -204,6 +261,15 @@ class InstalledModel(
         busy(row.key) { apply(listOf(update)) }
     }
 
+    /** The mod page's Update: the same snapshot-first [ModUpdates.apply] as Installed, for the row of [update]'s file. */
+    fun apply(update: ModUpdate, after: () -> Unit = {}) {
+        val key = mutable.value.rows.firstOrNull { ModIndex.key(it.item.urlName) == ModIndex.key(update.file) }?.key ?: "update:${update.file}"
+        busy(key) {
+            apply(listOf(update))
+            after()
+        }
+    }
+
     fun updateAll() {
         val rows = mutable.value.rows.filter { it.update != null }
         val list = rows.mapNotNull(::updateFor)
@@ -227,17 +293,19 @@ class InstalledModel(
 
     // Reading
 
+    /** Metadata (cached per jar) and findings already known; never hashes or scans a jar. */
     private suspend fun read(tab: InstalledTab): List<InstalledRow> = withContext(io) {
         val mods = if (tab == InstalledTab.Mods) index.installed().associateBy { it.file } else emptyMap()
         val entries = if (tab == InstalledTab.Mods) runCatching { index.read() }.getOrDefault(emptyMap()) else emptyMap()
         tab.kinds.flatMap { kind -> runCatching { store.list(kind) }.getOrDefault(emptyList()) }.map { item ->
             val mod = mods[item.urlName]
             val id = item.modID ?: item.id
-            val issue = ContentCompatibility.issue(id, item.name, item.kind, item.version)
-                ?: item.takeIf(::scannable)?.let { glScans.cached(store.file(it)) }?.let { ContentCompatibility.glIssue(id, item.name, it) }
+            val issue = ContentCompatibility.issue(id, item.name, item.kind, item.version, fileName = item.file, modIds = mod?.aliases.orEmpty())
+                ?: item.takeIf { scannable(it, mod) }?.let { glScans.peek(store.file(it)) }?.let { ContentCompatibility.glIssue(id, item.name, it) }
             val key = ModIndex.key(item.urlName)
-            val pinned = entries[key]?.pinned == true
-            InstalledRow(item, mod, update = updates[key]?.target?.takeIf { !pinned }, issue = issue, pinned = pinned)
+            val entry = entries[key]
+            val pinned = entry?.pinned == true
+            InstalledRow(item, mod, update = updates[key]?.target?.takeIf { !pinned }, issue = issue, pinned = pinned, source = entry?.source)
         }
     }
 
@@ -245,8 +313,8 @@ class InstalledModel(
     private suspend fun mods(): List<InstalledMod> = withContext(io) { index.installed() }
 
     /** Mods no rule vouches for get the jar scan. */
-    private fun scannable(item: ContentStore.Item): Boolean =
-        item.kind == ContentKind.Mods && !ContentCompatibility.vouched(item.modID ?: item.id, item.name, item.version)
+    private fun scannable(item: ContentStore.Item, mod: InstalledMod? = null): Boolean =
+        item.kind == ContentKind.Mods && !ContentCompatibility.vouched(item.modID ?: item.id, item.name, item.version, mod?.aliases.orEmpty())
 
     private suspend fun refresh() {
         val tab = mutable.value.tab
@@ -254,14 +322,19 @@ class InstalledModel(
         mutable.update { if (it.tab == tab) it.copy(rows = rows) else it }
     }
 
+    /** Scans in batches: one save of the cache and one row update per batch, not per jar. */
     private suspend fun scanForOpenGl() {
-        val rows = mutable.value.rows.filter { it.issue == null && scannable(it.item) }
-        for (row in rows) {
-            val jar = store.file(row.item)
+        val rows = mutable.value.rows.filter { it.issue == null && scannable(it.item, it.mod) }
+        for (batch in rows.chunked(SCAN_BATCH)) {
+            currentCoroutineContext().ensureActive()
+            val jars = batch.associateBy { store.file(it.item) }
             // A jar the scanner can't read stays unflagged; the launch-time check still runs.
-            val risk = silently { withContext(io) { glScans.scan(jar) } } ?: continue
-            val issue = ContentCompatibility.glIssue(row.item.modID ?: row.item.id, row.item.name, risk) ?: continue
-            mutable.update { s -> s.copy(rows = s.rows.map { if (it.key == row.key) it.copy(issue = issue) else it }) }
+            val found = silently { withContext(io) { glScans.scanAll(jars.keys.toList()) } }.orEmpty()
+            val issues = found.mapNotNull { (jar, risk) ->
+                val row = jars.getValue(jar)
+                ContentCompatibility.glIssue(row.item.modID ?: row.item.id, row.item.name, risk)?.let { row.key to it }
+            }.toMap()
+            if (issues.isNotEmpty()) mutable.update { s -> s.copy(rows = s.rows.map { row -> issues[row.key]?.let { row.copy(issue = it) } ?: row }) }
         }
     }
 
@@ -274,6 +347,10 @@ class InstalledModel(
     }
 
     // Acting
+
+    private companion object {
+        const val SCAN_BATCH = 8
+    }
 
     private fun trash(rows: List<InstalledRow>) {
         scope.launch {

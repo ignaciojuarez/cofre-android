@@ -98,6 +98,10 @@ internal fun ImportPane(
                 is ImportPhase.Done -> {
                     Banner(stringResource(R.string.mods_import_done, phase.instance.name), PixelGlyph.Check, tone = Tone.Success)
                     CofreText(stringResource(R.string.mods_import_done_detail), CofreTheme.type.secondary, color = CofreTheme.colors.muted)
+                    if (phase.warnings.isNotEmpty()) {
+                        Banner(stringResource(R.string.mods_import_warnings, phase.warnings.size), PixelGlyph.Paper, tone = Tone.Warn)
+                        phase.warnings.forEach { CofreText(it, CofreTheme.type.caption, color = CofreTheme.colors.muted) }
+                    }
                     BlockButton(stringResource(R.string.mods_open_instance), { onOpenInstance(phase.instance.id) }, role = ButtonRole.Primary)
                     BlockButton(stringResource(R.string.mods_import_another), onReset)
                 }

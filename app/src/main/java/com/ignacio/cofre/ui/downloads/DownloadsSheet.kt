@@ -47,13 +47,43 @@ fun DownloadsStrip(
         }
     }
     val summary = model.summary
-    if (summary.visible.isEmpty()) return
+    val installs = model.installs
+    if (summary.visible.isEmpty() && installs.isEmpty()) return
+    val title = if (summary.visible.isEmpty()) installTitle(installs) else summary.title
     BlockRow(
-        summary.title,
+        title,
         modifier.testTag("downloads.strip"),
         onClick = onOpen,
-        leading = { if (summary.active.isEmpty()) PixelIcon(PixelGlyph.Chest, size = 18.dp) else Spinner() },
-        subtitleContent = { ProgressBar(summary.fraction.toFloat(), small = true) },
+        leading = { if (summary.active.isEmpty() && installs.isEmpty()) PixelIcon(PixelGlyph.Chest, size = 18.dp) else Spinner() },
+        subtitleContent = { ProgressBar(if (summary.visible.isEmpty()) installs.firstNotNullOfOrNull { it.fraction } else summary.fraction.toFloat(), small = true) },
+    )
+}
+
+@Composable
+private fun installTitle(installs: List<InstallActivity>): String =
+    if (installs.size == 1) stringResource(R.string.downloads_installing_one, installs.single().title)
+    else stringResource(R.string.downloads_installing_many, installs.size)
+
+/** One install: its files so far, or Queued while it waits for the folder. */
+@Composable
+private fun InstallRow(install: InstallActivity) {
+    val context = LocalContext.current
+    val progress = install.progress
+    BlockRow(
+        install.title,
+        leading = { Spinner() },
+        subtitleContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ProgressBar(install.fraction, small = true)
+                com.ignacio.cofre.design.Meta(
+                    if (install.queued || progress == null) stringResource(R.string.downloads_queued)
+                    else listOf(
+                        stringResource(R.string.downloads_install_files, progress.files, progress.totalFiles),
+                        progress.totalBytes.takeIf { it > 0 }?.let { "${Fmt.bytes(context, progress.bytes)} / ${Fmt.bytes(context, it)}" },
+                    ).filterNotNull().joinToString(" · "),
+                )
+            }
+        },
     )
 }
 
@@ -81,7 +111,9 @@ fun DownloadsSheet(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             model.error?.let { Banner(it, PixelGlyph.Cross, tone = Tone.Danger) }
-            if (model.summary.visible.isEmpty()) {
+            // Installs keep their own staging and rollback; they show here so nothing downloads unseen.
+            model.installs.forEach { InstallRow(it) }
+            if (model.summary.visible.isEmpty() && model.installs.isEmpty()) {
                 EmptyState(stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body), PixelGlyph.Chest)
             }
             if (model.running && model.bytesPerSecond > 0) {

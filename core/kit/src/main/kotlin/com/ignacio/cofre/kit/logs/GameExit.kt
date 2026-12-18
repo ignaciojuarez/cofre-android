@@ -3,10 +3,12 @@ package com.ignacio.cofre.kit.logs
 import com.ignacio.cofre.kit.compat.KnownModsCatalog
 import com.ignacio.cofre.kit.mods.ModRequirements
 
-enum class ExitReason { Memory, SystemKilled, VulkanUnsupported, NativeWindowInUse, OpenGLMod, Mods, MissingDependency, MissingLibrary, JavaVersion, Java, Renderer, Unknown, Updated, Quit }
+enum class ExitReason { Memory, SystemKilled, VulkanUnsupported, NativeWindowInUse, OpenGLMod, Mods, MissingDependency, MissingLibrary, JavaVersion, Java, Renderer, Unknown, Updated, Quit, ClosedFromRecents }
 
 data class GameExitReport(val code: Int, val reason: ExitReason, val clue: String? = null, val instance: String? = null, val logTail: List<String> = emptyList(), val missingVulkanRequirements: List<String> = emptyList(), val mod: String? = null, val missingDependencies: List<MissingDependency> = emptyList()) {
-    val title: String get() = if (reason == ExitReason.Quit || reason == ExitReason.Updated) "Minecraft closed" else "Minecraft stopped"
+    val title: String get() = if (reason in closedReasons) "Minecraft closed" else "Minecraft stopped"
+    /** The player quit from the game menu, so Minecraft saved the world and these settings ran to the end. */
+    val cleanQuit: Boolean get() = reason == ExitReason.Quit
     val explanation: String get() = when (reason) {
         ExitReason.Memory -> if (clue == LOW_MEMORY) "Android ran low on memory and closed the game." else "Minecraft ran out of memory."
         ExitReason.SystemKilled -> "Android killed the game process."
@@ -22,6 +24,7 @@ data class GameExitReport(val code: Int, val reason: ExitReason, val clue: Strin
         ExitReason.Unknown -> "Minecraft closed unexpectedly."
         ExitReason.Updated -> "Cofre was updated, which closed the game."
         ExitReason.Quit -> "You quit the game."
+        ExitReason.ClosedFromRecents -> "You closed Minecraft from Recents, so it couldn't save on the way out."
     }
     val nextStep: String get() = when (reason) {
         ExitReason.Memory, ExitReason.SystemKilled -> "Lower the instance memory limit or remove mods, then try again."
@@ -33,12 +36,15 @@ data class GameExitReport(val code: Int, val reason: ExitReason, val clue: Strin
         ExitReason.JavaVersion -> "Use Java 25 for Minecraft 26.2 and compatible mod versions."
         ExitReason.Java, ExitReason.Renderer, ExitReason.Unknown -> "Try again; share a redacted report if it keeps happening."
         ExitReason.Updated, ExitReason.Quit -> "Play again whenever you want."
+        ExitReason.ClosedFromRecents -> "Use Save and Quit to Title next time. Progress since the last autosave may be lost."
     }
     companion object {
         /**
          * [killedAs] is what Android says ended a process that left no exit code (its exit info, mapped by the launcher):
          * [ExitReason.Quit] (the player closed it from Recents), [ExitReason.Memory] (low-memory killer) or
-         * [ExitReason.Updated]. It replaces "Android killed the game" only where nothing in the reports says more.
+         * [ExitReason.Updated]. It replaces "Android killed the game" only where nothing in the reports says more. A
+         * Recents close becomes [ExitReason.ClosedFromRecents]: only a log that reached "Stopping!" or exit code 0 is a
+         * verified [ExitReason.Quit], with the world saved.
          */
         fun diagnose(code: Int, crashReport: String? = null, log: String? = null, instance: String? = null, tail: Int = 60, killedAs: ExitReason? = null): GameExitReport {
             require(tail >= 0)
@@ -66,7 +72,8 @@ data class GameExitReport(val code: Int, val reason: ExitReason, val clue: Strin
             // FML's own error screen (missing mods, loader failure) still names the real problem if the player swiped it away.
             val killed = (report + lines).lastOrNull { l -> listOf("low memory killer", "lowmemorykiller", "lmkd", "killed by the system", "killed by android", "sigkill").any { it in l.lowercase() } }
             if (crashReport == null && loader == null && code in setOf(137, -9, 9)) {
-                return result(killedAs ?: ExitReason.SystemKilled, if (killedAs == ExitReason.Memory) LOW_MEMORY else killed)
+                val reason = if (killedAs == ExitReason.Quit) ExitReason.ClosedFromRecents else killedAs ?: ExitReason.SystemKilled
+                return result(reason, if (killedAs == ExitReason.Memory) LOW_MEMORY else killed)
             }
             // A native crash in the driver: hs_err's "Internal exceptions" would otherwise read as a mod error.
             val fatal = (report + lines).indexOfFirst { "SIGSEGV" in it || "SIGBUS" in it }
@@ -85,6 +92,8 @@ data class GameExitReport(val code: Int, val reason: ExitReason, val clue: Strin
             val java = (report + errors).firstOrNull { "Exception" in it || "java.lang." in it } ?: report.firstOrNull { it.startsWith("Description:") }?.substringAfter("Description:")
             return when { java != null || report.isNotEmpty() -> result(ExitReason.Java, java); code == 0 -> result(ExitReason.Quit); else -> result(ExitReason.Unknown, errors.lastOrNull()) }
         }
+        /** Reasons where the player or Android closed the game rather than it failing. */
+        val closedReasons: Set<ExitReason> = setOf(ExitReason.Quit, ExitReason.ClosedFromRecents, ExitReason.Updated)
         private fun rules() = listOf(
                 ExitReason.Memory to listOf("outofmemoryerror", "out of memory", "gc overhead limit", "cannot allocate memory"),
                 ExitReason.VulkanUnsupported to listOf("does not support required extensions", "does not support required features", "does not have required feature", "no suitable vulkan device", "failed to find a suitable physical device", "vulkan device not suitable", "missing required vulkan"),

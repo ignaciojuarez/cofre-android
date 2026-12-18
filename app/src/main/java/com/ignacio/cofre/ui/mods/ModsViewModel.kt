@@ -10,11 +10,16 @@ import com.ignacio.cofre.kit.common.ContentKind
 import com.ignacio.cofre.kit.common.Target
 import com.ignacio.cofre.kit.content.ContentStore
 import com.ignacio.cofre.kit.curseforge.CurseForge
+import com.ignacio.cofre.kit.downloads.DownloadProgress
 import com.ignacio.cofre.kit.instances.Instance
 import com.ignacio.cofre.kit.modfolders.AutoUpdate
 import com.ignacio.cofre.kit.modfolders.ModFolder
+import com.ignacio.cofre.kit.mods.ModCandidate
 import com.ignacio.cofre.kit.mods.ModIndex
+import com.ignacio.cofre.kit.mods.ModInstallFailure
+import com.ignacio.cofre.kit.mods.ModInstallPlan
 import com.ignacio.cofre.kit.mods.ModInstaller
+import com.ignacio.cofre.kit.mods.ModUpdate
 import com.ignacio.cofre.kit.mods.Snapshots
 import com.ignacio.cofre.kit.pages.ProjectPage
 import com.ignacio.cofre.message
@@ -24,7 +29,10 @@ import com.ignacio.cofre.ui.folders.SnapshotRow
 import com.ignacio.cofre.ui.folders.snapshotRows
 import com.ignacio.cofre.ui.instances.Library
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -72,7 +80,11 @@ data class SharedPrompt(
 @Immutable
 data class SnapshotSheet(val rows: List<SnapshotRow>?)
 
-enum class SharedChange { Update, UpdateAll, Remove, TurnOff, TurnOn }
+enum class SharedChange { Get, Update, UpdateAll, Remove, TurnOff, TurnOn }
+
+/** What the folder has of a catalog project, for the browse badges: an update's version, and whether it's on. */
+@Immutable
+data class FolderStatus(val update: String? = null, val enabled: Boolean = true)
 
 /**
  * The Mods section: browse, the open mod page, the Get in progress, and the mod folder it works on ([AppNav.modFolder],
@@ -89,8 +101,6 @@ class ModsViewModel(private val graph: AppGraph) : ViewModel() {
         sourceReady = { it.source == ProjectPage.Source.Modrinth || catalog.value.hasCurseForge },
     )
 
-    val hasCurseForge: StateFlow<Boolean> = catalog.map { it.hasCurseForge }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, catalog.value.hasCurseForge)
 
     /** The shell's current instance: where data packs go, and who a shared folder's copy is for. */
     private val mutableInstance = MutableStateFlow(graph.library.active)
@@ -112,9 +122,9 @@ class ModsViewModel(private val graph: AppGraph) : ViewModel() {
     private val mutableInstalled = MutableStateFlow<InstalledModel?>(null)
     val installed: StateFlow<InstalledModel?> = mutableInstalled.asStateFlow()
 
-    /** Modrinth project id → the update's version (null when up to date), for the browse badges. */
-    private val mutableInFolder = MutableStateFlow<Map<String, String?>>(emptyMap())
-    val inFolder: StateFlow<Map<String, String?>> = mutableInFolder.asStateFlow()
+    /** [ProjectSummary.identity] → what the folder has of it, for the browse badges (Modrinth and CurseForge). */
+    private val mutableInFolder = MutableStateFlow<Map<String, FolderStatus>>(emptyMap())
+    val inFolder: StateFlow<Map<String, FolderStatus>> = mutableInFolder.asStateFlow()
 
     private val mutableInstall = MutableStateFlow<InstallModel?>(null)
     val install: StateFlow<InstallModel?> = mutableInstall.asStateFlow()
@@ -126,13 +136,24 @@ class ModsViewModel(private val graph: AppGraph) : ViewModel() {
     private val mutableSnapshots = MutableStateFlow<SnapshotSheet?>(null)
     val snapshots: StateFlow<SnapshotSheet?> = mutableSnapshots.asStateFlow()
 
-    val import = ImportModel(viewModelScope, graph.instances, graph.modFolders, graph.modrinth, { curseForge() }, File(graph.context.cacheDir, "mods"))
+    val import = ImportModel(
+        viewModelScope, graph.instances, graph.modFolders, graph.modrinth, { curseForge() }, File(graph.context.cacheDir, "mods"),
+        onProgress = { name, progress -> if (progress == null) graph.downloadsModel.finish("pack:$name") else graph.downloadsModel.track("pack:$name", name, progress) },
+    )
 
     val manage = FoldersModel(graph, viewModelScope)
 
     private val glScans = graph.glScans
-    private val projects = mutableMapOf<String, ProjectModel>()
-    private val summaries = mutableMapOf<String, ProjectSummary>()
+    /** The last [MAX_PAGES] mod pages opened; an evicted page stops its work and loads again if reopened. */
+    private val projects = object : LinkedHashMap<String, ProjectModel>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ProjectModel>): Boolean =
+            (size > MAX_PAGES).also { if (it) eldest.value.close() }
+    }
+    /** Pages whose installed state is out of date (the folder changed while they weren't shown). */
+    private val stale = mutableSetOf<String>()
+    private val summaries = object : LinkedHashMap<String, ProjectSummary>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ProjectSummary>): Boolean = size > 64
+    }
     /** Shared folders the user already said "change both" for, this session. */
     private val sharedOk = mutableSetOf<String>()
     private var watching: Job? = null
@@ -164,40 +185,110 @@ class ModsViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     fun project(route: String): ProjectModel? {
-        projects[route]?.let { return it }
+        projects[route]?.let { page ->
+            if (stale.remove(route)) page.refreshInstalled()
+            return page
+        }
         val summary = summaries[route] ?: return null
-        return ProjectModel(viewModelScope, summary, { catalog.value }, ::installedCopy).also { projects[route] = it }
+        val scope = CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
+        stale.remove(route)
+        return ProjectModel(
+            scope, summary, { catalog.value }, ::installedCopy,
+            preview = { project, versionId -> plan(project, versionId, emptySet()) ?: error("No mod folder") },
+            includeBeta = { folder.value?.folder?.includeBeta == true },
+        ).also { projects[route] = it }
     }
 
-    /** Get (or update to) [versionId] of [project] into the folder. Modpacks go through Import into a new instance. */
+    /**
+     * Get (or update to) [versionId] of [project] into the folder. Modpacks go through Import into a new instance, from
+     * their own source and version. Everything else asks first on a shared folder and refuses while the game runs,
+     * like Installed's changes; replacing an installed mod takes a snapshot first.
+     */
     fun get(project: ProjectSummary, versionId: String? = null) {
         if (project.kind == ContentKind.Modpacks) {
             mutableRoute.value = ModsRoutes.IMPORT
-            import.openLink("https://modrinth.com/modpack/${project.slug ?: project.id}")
+            import.openProject(project.source, project.id, versionId)
             return
         }
-        val model = installed.value ?: return
-        val info = folder.value ?: return
+        val page = projects[project.route]?.state?.value
+        val update = page?.update?.takeIf { versionId == null || it.versionId == versionId }
+        val row = page?.installed
+        val replacing = row != null || inFolder.value.containsKey(project.identity)
+        val mod = row?.mod
+        if (update != null && mod != null) {
+            // The page's Update is Installed's update: same snapshot, lock and rollback.
+            val change = ModUpdate(row.item.urlName, row.item.name, update.projectId, mod.versionId, mod.version, update)
+            guarded(SharedChange.Update, project.title, refused = { refuseGet(project, it) }) { model ->
+                model.apply(change) { viewModelScope.launch { projects[project.route]?.refreshInstalled(); refreshCounts() } }
+            }
+            return
+        }
+        guarded(if (replacing) SharedChange.Update else SharedChange.Get, project.title, refused = { refuseGet(project, it) }) { model ->
+            startInstall(model, project, versionId, replacing)
+        }
+    }
+
+    /** Turns the page's installed (off) copy back on, through the same guards as the folder's switch. */
+    fun turnOn(project: ProjectSummary) {
+        viewModelScope.launch {
+            val row = installedCopy(project)?.takeIf { !it.item.enabled } ?: return@launch
+            guarded(SharedChange.TurnOn, row.item.name) { model ->
+                model.toggle(row)
+                viewModelScope.launch { projects[project.route]?.refreshInstalled() }
+            }
+        }
+    }
+
+    private fun startInstall(model: InstalledModel, project: ProjectSummary, versionId: String?, replacing: Boolean) {
         val dir = model.directory
         val content = model.folder
+        val key = "get:${project.identity}"
         // The app's scope: leaving Mods mid-install must not cancel it halfway.
         mutableInstall.value = InstallModel(
             graph.scope, project, project.issue,
-            plan = { optional ->
-                val mods = withContext(Dispatchers.IO) { ModIndex(content).installed() }
-                catalog.value.resolver(project, mods, info.folder.gameVersion, info.folder.loader).plan(project.id, versionId, optional)
-            },
+            plan = { optional -> requireNotNull(plan(project, versionId, optional)) { "No mod folder" } },
             install = { plan, onProgress ->
-                val installer = ModInstaller(content, dir, modrinth = graph.modrinth)
-                when (project.kind) {
-                    ContentKind.Mods -> installer.install(plan, onProgress = onProgress)
-                    else -> installer.install(requireNotNull(plan.target), project.kind, newestWorld(dir), onProgress = onProgress)
+                val target = requireNotNull(plan.target)
+                // A data pack must be a .zip and a mod a .jar, whatever the project calls itself.
+                check(ModCandidate.fileFits(target.filename, project.kind)) { "${target.filename} isn't a ${if (project.kind == ContentKind.Mods) "mod (.jar)" else "pack (.zip)"}." }
+                graph.downloadsModel.track(key, project.title, null)
+                try {
+                    val snapshot = if (replacing && project.kind == ContentKind.Mods) Snapshots.take(content, Snapshots.Reason.BeforeUpdate) else null
+                    try {
+                        val installer = ModInstaller(content, dir, modrinth = graph.modrinth)
+                        val progress: (DownloadProgress) -> Unit = { p -> graph.downloadsModel.track(key, project.title, p); onProgress(p) }
+                        when (project.kind) {
+                            ContentKind.Mods -> installer.install(plan, onProgress = progress)
+                            else -> installer.install(target, project.kind, newestWorld(dir), onProgress = progress)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        // The installer left the folder as it was, so the snapshot has nothing to undo; a failed rollback keeps it.
+                        if (snapshot != null && failure !is ModInstallFailure.Rollback) runCatching { Snapshots.delete(content, snapshot) }
+                        throw failure
+                    }
+                } finally {
+                    graph.downloadsModel.finish(key)
                 }
                 installed.value?.reload()
                 projects[project.route]?.refreshInstalled()
                 refreshCounts()
             },
         )
+    }
+
+    /** The plan Get would follow for [versionId] (exactly that build when given); null without a folder. */
+    private suspend fun plan(project: ProjectSummary, versionId: String?, optional: Set<String>): ModInstallPlan? {
+        val info = folder.value ?: return null
+        val content = installed.value?.folder ?: return null
+        val mods = withContext(Dispatchers.IO) { ModIndex(content).installed() }
+        return catalog.value.resolver(project, mods, info.folder.gameVersion, info.folder.loader).plan(project.id, versionId, optional)
+    }
+
+    /** A Get refused while the game runs: said in the Get sheet, where the user is looking. */
+    private fun refuseGet(project: ProjectSummary, reason: String) {
+        mutableInstall.value = InstallModel(graph.scope, project, null, plan = { throw IllegalStateException(reason) }, install = { _, _ -> })
     }
 
     fun closeInstall() {
@@ -231,6 +322,8 @@ class ModsViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun pin(row: InstalledRow) {
         installed.value?.pin(row)
+        // Pins change what a page offers as an update.
+        projects.values.forEach { it.refreshInstalled() }
     }
 
     fun autoUpdate(value: AutoUpdate) {
@@ -295,11 +388,15 @@ class ModsViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
-    /** Asks first when the folder is shared (once per folder); refuses while the game runs. */
-    private fun guarded(kind: SharedChange, item: String, run: (InstalledModel) -> Unit) {
+    /** Asks first when the folder is shared (once per folder); refuses while the game runs, through [refused]. */
+    private fun guarded(kind: SharedChange, item: String, refused: ((String) -> Unit)? = null, run: (InstalledModel) -> Unit) {
         val model = installed.value ?: return
         val info = folder.value ?: return
-        if (refuseWhileRunning(model)) return
+        if (graph.launcher.gameRunning) {
+            val reason = graph.context.getString(R.string.error_game_running)
+            refused?.invoke(reason) ?: model.show(reason)
+            return
+        }
         if (!info.shared || info.folder.id in sharedOk) return run(model)
         val mine = info.usedBy.firstOrNull { it.id == instance.value?.id } ?: info.usedBy.first()
         mutableShared.value = SharedPrompt(kind, item, info.folder.name, mine, info.usedBy.filter { it.id != mine.id }.map { it.name }, run)
@@ -331,15 +428,20 @@ class ModsViewModel(private val graph: AppGraph) : ViewModel() {
         val dir = graph.modFolders.directory(picked)
         val game = worlds?.let(graph.instances::directory) ?: dir
         val model = mutableInstalled.value
-        val same = model != null && model.folder == dir && model.directory == game && current?.folder?.let { it.includeBeta == picked.includeBeta } == true
+        val same = model != null && model.folder == dir && model.directory == game &&
+            current?.folder?.let { it.includeBeta == picked.includeBeta && it.gameVersion == picked.gameVersion && it.loader == picked.loader } == true
         if (!same) {
+            // The old folder's reads, scans and checks stop; its changes in flight still finish.
+            model?.close()
             mutableInstalled.value = InstalledModel(
                 viewModelScope, game, graph.modrinth, glScans, folder = dir,
                 gameVersion = picked.gameVersion, loader = picked.loader, includeBeta = picked.includeBeta,
             )
             browse.setQuery { it.copy(game = picked.gameVersion, loader = picked.loader) }
             watchInstalled()
-            projects.values.forEach { it.refreshInstalled() }
+            // Only the page on screen re-checks now; the others when they're shown again.
+            val active = route.value
+            projects.forEach { (key, page) -> if (key == active) page.refreshInstalled() else stale += key }
         }
         refreshCounts()
     }
@@ -351,11 +453,15 @@ class ModsViewModel(private val graph: AppGraph) : ViewModel() {
         val dir = model.folder
         mutableInFolder.value = emptyMap()
         watching = viewModelScope.launch {
-            val known = graph.onIo { runCatching { ModIndex(dir).read().values.map { it.projectId } }.getOrDefault(emptyList()) }
-            mutableInFolder.value = known.associateWith { null }
+            val known = graph.onIo {
+                runCatching {
+                    ModIndex(dir).read().map { (key, entry) -> "${entry.source}:${entry.projectId}" to FolderStatus(enabled = !File(dir, "mods/$key.disabled").exists()) }.toMap()
+                }.getOrDefault(emptyMap())
+            }
+            mutableInFolder.value = known
             model.state.collect { state ->
                 if (state.tab != InstalledTab.Mods || state.loading) return@collect
-                mutableInFolder.value = state.rows.mapNotNull { row -> row.mod?.projectId?.let { it to row.update?.version } }.toMap()
+                mutableInFolder.value = state.rows.mapNotNull { row -> row.identity?.let { it to FolderStatus(row.update?.version, row.item.enabled) } }.toMap()
             }
         }
     }
@@ -376,14 +482,24 @@ class ModsViewModel(private val graph: AppGraph) : ViewModel() {
 
     private fun curseForge(): CurseForge? = graph.curseForgeKey.value?.let(::CurseForge)
 
-    /** The installed copy of [project] in the folder: by Modrinth/CurseForge id for mods, by name otherwise. */
+    /**
+     * The installed copy of [project] in the folder: by Modrinth/CurseForge id for mods (an indexed jar from the other
+     * source with the same id isn't it), by name otherwise.
+     */
     private suspend fun installedCopy(project: ProjectSummary): InstalledRow? = withContext(Dispatchers.IO) {
         val model = installed.value ?: return@withContext null
         val store = ContentStore(model.directory, model.folder)
         if (project.kind == ContentKind.Mods) {
-            val mod = ModIndex(model.folder).installed().firstOrNull { it.matches(project.id, project.title) } ?: return@withContext null
+            val index = ModIndex(model.folder)
+            val entries = runCatching { index.read() }.getOrDefault(emptyMap())
+            val source = project.source.name.lowercase()
+            val mod = index.installed().firstOrNull { mod ->
+                val entry = entries[ModIndex.key(mod.file)]
+                if (entry != null) entry.projectId == project.id && entry.source == source else mod.matches(project.id, project.title)
+            } ?: return@withContext null
             val item = store.list(ContentKind.Mods).firstOrNull { it.urlName == mod.file } ?: return@withContext null
-            InstalledRow(item, mod)
+            val entry = entries[ModIndex.key(mod.file)]
+            InstalledRow(item, mod, pinned = entry?.pinned == true, source = entry?.source)
         } else if (project.kind.folderName != null && project.kind != ContentKind.DataPacks) {
             val key = project.title.lowercase().filter(Char::isLetterOrDigit)
             store.list(project.kind)
@@ -392,6 +508,17 @@ class ModsViewModel(private val graph: AppGraph) : ViewModel() {
         } else {
             null
         }
+    }
+
+    /** An identified jar's catalog page, from the folder pane. */
+    fun openInstalled(row: InstalledRow) {
+        val id = row.mod?.projectId ?: return
+        val source = if (row.source == "curseforge") ProjectPage.Source.CurseForge else ProjectPage.Source.Modrinth
+        open(ProjectSummary(id, source, ContentKind.Mods, row.item.name, ""))
+    }
+
+    private companion object {
+        const val MAX_PAGES = 8
     }
 
     /** Data packs go to the most recently played world. */

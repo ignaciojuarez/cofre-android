@@ -1,10 +1,12 @@
 package com.ignacio.cofre.kit.modpacks
 
+import com.ignacio.cofre.kit.common.ContentKind
 import com.ignacio.cofre.kit.common.FileOps
 import com.ignacio.cofre.kit.common.Kit
 import com.ignacio.cofre.kit.common.Loader
 import com.ignacio.cofre.kit.common.Target
 import com.ignacio.cofre.kit.common.Zip
+import com.ignacio.cofre.kit.curseforge.CurseForge
 import com.ignacio.cofre.kit.instances.InstanceStore
 import com.ignacio.cofre.kit.versions.NeoForgeVersion
 import kotlinx.serialization.Serializable
@@ -60,7 +62,9 @@ object Modpacks {
                 game = deps.text("minecraft")
                 val key = listOf("neoforge", "forge", "fabric-loader", "quilt-loader").firstOrNull { it in deps }
                 loader = Loader.from(key?.removeSuffix("-loader")); loaderVersion = key?.let { deps.text(it) }
+                // An "optional" client file may fail without failing the pack, like CurseForge's `required: false`.
                 files = Kit.json.decodeFromJsonElement<List<PackFile>>(index.getValue("files")).filter { it.env["client"] != "unsupported" }
+                    .map { if (it.env["client"] == "optional") it.copy(required = false) else it }
                 copies = (overrides("overrides") + overrides("client-overrides")).associateBy { it.path }.values.toList()
                 format = Modpack.Format.Modrinth
             }
@@ -111,10 +115,25 @@ object Modpacks {
         return ModpackInstallPlan(pack.name?.takeIf { it.isNotBlank() } ?: "Imported pack", pack.gameVersion, pack.loader, pack.loaderVersion, pack.files, pack.overrides)
     }
 
+    /**
+     * Where a CurseForge pack file of project class [classId] goes in the instance: mods, resource packs and shader
+     * packs to their folders; data packs into the pack's own world ([world], from its overrides) or, with none, the
+     * instance's `datapacks/` folder until a world exists. Unknown classes are treated as mods.
+     */
+    fun curseForgeFolder(classId: Int?, world: String? = null): String = when (classId?.let(CurseForge::kindOf)) {
+        ContentKind.ResourcePacks -> "resourcepacks"
+        ContentKind.Shaders -> "shaderpacks"
+        ContentKind.DataPacks -> world?.let { "saves/$it/datapacks" } ?: "datapacks"
+        else -> "mods"
+    }
+
     private fun JsonObject.text(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
 }
 
 data class ModpackInstallPlan(val name: String, val gameVersion: String, val loader: Loader, val loaderVersion: String, val filesToFetch: List<PackFile>, val overridesToCopy: List<Modpack.Override>) {
+    /** The world the pack ships in its overrides (`saves/<name>/level.dat`), where its CurseForge data packs go. */
+    val world: String? get() = overridesToCopy.firstNotNullOfOrNull { Regex("saves/([^/]+)/level\\.dat").matchEntire(it.path)?.groupValues?.get(1) }
+    val overrideBytes: Long get() = overridesToCopy.sumOf { it.size }
     /** The caller fetches and verifies files into directory; commit only exposes a complete new instance. */
     fun stage(instancesRoot: File): PackStage = PackStage.create(instancesRoot)
     fun copyOverrides(archive: File, stage: PackStage) {

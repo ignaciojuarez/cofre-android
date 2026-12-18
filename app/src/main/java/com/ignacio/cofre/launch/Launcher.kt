@@ -43,6 +43,7 @@ import com.ignacio.cofre.kit.options.JvmArguments
 import com.ignacio.cofre.onIo
 import com.ignacio.cofre.runtime.GameActivity
 import com.ignacio.cofre.runtime.JreManager
+import com.ignacio.cofre.runtime.TouchMod
 import com.ignacio.cofre.runtime.VulkanReport
 import com.ignacio.cofre.scratch
 import com.ignacio.cofre.share
@@ -182,7 +183,9 @@ class Launcher(private val graph: AppGraph) {
         val lastServer: QuickPlay? = null,
     ) {
         val exit: ExitReason get() = ExitReason.entries.firstOrNull { it.name == reason } ?: ExitReason.Unknown
-        val crashed: Boolean get() = exit != ExitReason.Quit && exit != ExitReason.Updated
+        val crashed: Boolean get() = exit !in GameExitReport.closedReasons
+        /** Quit from the game menu: Minecraft saved the world on the way out. */
+        val cleanQuit: Boolean get() = exit == ExitReason.Quit
     }
 
     @Serializable
@@ -460,10 +463,21 @@ class Launcher(private val graph: AppGraph) {
             val heap = heapMB(instance)
             val jvm = JvmArguments.split(instance.jvmArguments)
             val file = InstanceStore.lock(dir).withLock {
+                val current = graph.onIo { graph.instances.get(instance.id) }
+                val contentDir = graph.onIo { current.modFolder?.let { graph.contentDirectory(current) } }
+                val installTouch: () -> Unit = {
+                    if (current.gameVersion == Target.GAME_VERSION && current.loader == Target.LOADER) {
+                        TouchMod.ensureInstalled(graph.context, File(contentDir ?: dir, "mods"))
+                    }
+                }
+                if (contentDir != null && contentDir != dir) {
+                    InstanceStore.lock(contentDir).withLock { graph.onIo(installTouch) }
+                } else {
+                    graph.onIo(installTouch)
+                }
                 withContext(graph.io) {
                     // Right before every launch: the game reads mods through these links.
-                    val current = graph.instances.get(instance.id)
-                    ModFolderLink.link(dir, current.modFolder?.let { graph.contentDirectory(current) })
+                    ModFolderLink.link(dir, contentDir)
                     game.prepare(version, dir, account, heap, jvm, quickPlay?.args.orEmpty())
                 }
             }
@@ -508,27 +522,39 @@ class Launcher(private val graph: AppGraph) {
     }
 
     /**
-     * Why the game stopped, recorded as the instance's last session. A clean quit marks the instance's settings and its
-     * folder's mods (a last-good snapshot) as working; a crash after an update offers to roll the mods back.
+     * Why the game stopped, recorded as the instance's last session. Only a verified quit (the log reached "Stopping!"
+     * or the game exited 0) marks the instance's settings and its folder's mods (a last-good snapshot) as working; a
+     * close from Recents is recorded but proves neither. A crash after an update offers to roll the mods back.
      */
     private suspend fun diagnose(pending: Pending): Stopped? {
         val instance = graph.onIo { runCatching { graph.instances.get(pending.instance) }.getOrNull() } ?: return null
         val dir = graph.instances.directory(instance)
-        val report = graph.onIo { GameLaunch(graph.context).exit(File(pending.spec)).report.copy(instance = instance.name) }
+        val report = graph.onIo { redacted(GameLaunch(graph.context).exit(File(pending.spec)).report.copy(instance = instance.name)) }
         val content = graph.onIo { runCatching { graph.contentDirectory(instance) }.getOrNull() }
         graph.onIo { runCatching { record(instance, pending, report) } }
-        if (report.reason == ExitReason.Quit) {
+        if (report.cleanQuit) {
             // A clean run: these memory and JVM settings become the ones "Restore last working" goes back to.
             graph.onIo { graph.instances.markLastGood(instance.id) }
             if (content != null) runCatching { Snapshots.take(content, Snapshots.Reason.LastGood) }
             return null
         }
+        if (report.reason == ExitReason.ClosedFromRecents) return null
         val missing = report.missingDependencies.map { ModRequirements.requirement(it.modId, "dependency:${it.modId}", it.requestedBy) }
         val rollback = content?.let { runCatching { rollbackFor(it) }.getOrNull() }
         return Stopped(
             report, instance, content?.let { graph.onIo { modFor(report, dir, it) } }, quickPlay = pending.quickPlay, missing = missing,
             rollback = rollback?.first, updatedMods = rollback?.second.orEmpty(),
         )
+    }
+
+    /**
+     * [report] with the player's names, paths, addresses and tokens taken out of its clue and log tail, the way
+     * Settings' log viewer and the shared report do: the stopped screen shows them and the last session stores the clue.
+     */
+    private fun redacted(report: GameExitReport): GameExitReport {
+        val accounts = graph.accounts.entries.map { it.account.name }.filter { it.isNotBlank() }
+        val names = ReportBundle.playerNames((report.logTail + listOfNotNull(report.clue)).joinToString("\n")) + accounts
+        return report.copy(clue = report.clue?.let { ReportBundle.redact(it, names) }, logTail = report.logTail.map { ReportBundle.redact(it, names) })
     }
 
     /** The newest before-update snapshot taken after the last clean run, with the mods changed since; null if there's none. */

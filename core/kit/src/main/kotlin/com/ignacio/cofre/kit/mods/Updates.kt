@@ -25,9 +25,9 @@ data class ModUpdateResult(val updated: List<ModUpdate>, val failed: List<Failed
 
 /**
  * The jars in [dir] with a newer build for [gameVersion] and [loader], in one Modrinth request. Skips pinned jars, jars
- * Modrinth doesn't know, jars already on that build and builds without a download. A jar only moves to a less stable
- * channel than its own with [includeBeta] (beta, never alpha). Modrinth answers with the newest fitting build only, so
- * when that build is on a skipped channel the jar shows no update. Turned-off jars are included.
+ * Modrinth doesn't know, jars already on that build and builds without a download. Channels follow [ModUpdates.allows]:
+ * when Modrinth's newest build is on a channel the jar may not take (a beta over a release), that project's own
+ * version list is read for the newest allowed build, so a beta never hides a newer release. Turned-off jars are included.
  */
 suspend fun ModUpdates.check(dir: File, client: Modrinth, gameVersion: String = Target.GAME_VERSION, loader: Loader = Target.LOADER, includeBeta: Boolean = false): List<ModUpdate> {
     val index = ModIndex(dir)
@@ -39,18 +39,30 @@ suspend fun ModUpdates.check(dir: File, client: Modrinth, gameVersion: String = 
     val open = mods.filter { entries[ModIndex.key(it.file)]?.pinned != true && it.file in hashes }
     val latest = open.mapNotNull { hashes[it.file] }.distinct().chunked(500)
         .flatMap { client.latestVersions(it, listOf(loader.modrinthId), listOf(gameVersion)).entries }.associate { it.key to it.value }
-    return open.mapNotNull { mod ->
+    val result = mutableListOf<ModUpdate>()
+    for (mod in open) {
         val hash = hashes.getValue(mod.file)
-        val version = latest[hash] ?: return@mapNotNull null
+        val newest = latest[hash] ?: continue
         val entry = entries[ModIndex.key(mod.file)]?.takeIf { it.sha1 == null || it.sha1 == hash }
-        if (version.id == entry?.versionId || version.files.any { it.hashes["sha1"] == hash }) return@mapNotNull null
-        if (entry != null && entry.projectId != version.projectId) return@mapNotNull null
-        val target = ModCandidate.from(version, mod.name)
-        if (!target.downloadable || target.filename == null) return@mapNotNull null
+        if (entry != null && entry.projectId != newest.projectId) continue
         val current = entry?.channel ?: VersionChannel.Release
-        if (!current.allowsUpdate(target.channel) && !(includeBeta && target.channel == VersionChannel.Beta)) return@mapNotNull null
-        ModUpdate(mod.file, mod.name, version.projectId, entry?.versionId, mod.version, target)
+        val version = if (ModUpdates.allows(current, VersionChannel.from(newest.versionType), includeBeta)) newest
+            else newestAllowed(client, newest.projectId, entry?.versionId, hash, current, includeBeta, gameVersion, loader) ?: continue
+        if (version.id == entry?.versionId || version.files.any { it.hashes["sha1"] == hash }) continue
+        val target = ModCandidate.from(version, mod.name)
+        if (!target.downloadable || target.filename == null) continue
+        result += ModUpdate(mod.file, mod.name, version.projectId, entry?.versionId, mod.version, target)
     }
+    return result
+}
+
+/** The newest build newer than the jar ([versionId] or its [hash]) on an allowed channel; null offline or when the jar isn't listed. */
+private suspend fun newestAllowed(client: Modrinth, projectId: String, versionId: String?, hash: String, current: VersionChannel, includeBeta: Boolean, gameVersion: String, loader: Loader): Modrinth.Version? {
+    val list = try { client.versions(projectId, listOf(loader.modrinthId), listOf(gameVersion), includeChangelog = false) }
+        catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { return null }
+    val at = list.indexOfFirst { it.id == versionId || it.files.any { file -> file.hashes["sha1"] == hash } }
+    if (at < 0) return null
+    return list.take(at).firstOrNull { ModUpdates.allows(current, VersionChannel.from(it.versionType), includeBeta) && it.primaryFile?.url != null }
 }
 
 /**

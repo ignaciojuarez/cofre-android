@@ -28,6 +28,7 @@ class Modrinth(
         val versions: List<String> = emptyList(),
         @SerialName("icon_url") val icon: String? = null,
         @SerialName("date_modified") val dateModified: String? = null,
+        val author: String? = null,
     ) {
         val iconUrl: String? get() = icon?.takeIf { it.isNotBlank() }
         val updated: java.time.Instant? get() = dateModified?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
@@ -45,6 +46,7 @@ class Modrinth(
         @SerialName("discord_url") val discordUrl: String? = null,
         @SerialName("donation_urls") val donations: List<Donation> = emptyList(),
         val loaders: List<String> = emptyList(), @SerialName("game_versions") val gameVersions: List<String> = emptyList(),
+        val updated: String? = null,
     )
     @Serializable data class License(val id: String, val name: String? = null)
     @Serializable data class Donation(val url: String, val platform: String? = null)

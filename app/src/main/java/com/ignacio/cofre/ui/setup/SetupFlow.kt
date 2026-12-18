@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -24,8 +25,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.ignacio.cofre.AppGraph
+import com.ignacio.cofre.BuildConfig
 import com.ignacio.cofre.R
+import com.ignacio.cofre.accounts.Accounts
 import com.ignacio.cofre.design.AppIcon
+import com.ignacio.cofre.design.Badge
+import com.ignacio.cofre.design.Banner
 import com.ignacio.cofre.design.BlockButton
 import com.ignacio.cofre.design.BlockRow
 import com.ignacio.cofre.design.ButtonRole
@@ -45,7 +50,8 @@ import com.ignacio.cofre.runtime.JreManager
 import com.ignacio.cofre.runtime.VulkanReport
 import com.ignacio.cofre.ui.common.Fmt
 import com.ignacio.cofre.ui.common.Note
-import com.ignacio.cofre.ui.settings.AccountsPanel
+import com.ignacio.cofre.ui.settings.SignInStatus
+import kotlinx.coroutines.delay
 
 /** First run on Android: Welcome → Checking your device → Sign in → Ready. */
 enum class SetupStep(@param:StringRes val title: Int) {
@@ -195,18 +201,62 @@ fun plainVulkan(resources: Resources, requirement: String): String = resources.g
     },
 )
 
+/**
+ * One clear "Sign in with Microsoft", its progress or error, then the signed-in player and an automatic step on to
+ * Ready. Skip stays for devices without a browser or builds without a client ID.
+ */
 @Composable
 private fun SignInStep(graph: AppGraph, onNext: () -> Unit) {
+    val accounts = graph.accounts
+    val context = LocalContext.current
+    val signedIn = accounts.selected?.takeIf { accounts.ready }
+    val state = accounts.signIn
+    LaunchedEffect(state) {
+        if (state is Accounts.SignIn.Done && state.notice == null && accounts.ready) {
+            delay(1_200) // long enough to see who signed in
+            accounts.dismissError()
+            onNext()
+        }
+    }
     CenteredCard {
         CofreText(stringResource(R.string.setup_signin_title), CofreTheme.type.title)
         Steps(SetupStep.SignIn)
         CofreText(stringResource(R.string.setup_signin_body), CofreTheme.type.body, color = CofreTheme.colors.inkSoft)
-        AccountsPanel(graph.accounts)
+        if (!accounts.configured) {
+            Banner(stringResource(R.string.signin_not_configured), PixelGlyph.Key, Modifier.testTag("signin.notConfigured"), tone = Tone.Warn)
+        }
+        if (signedIn != null) {
+            ListSection {
+                BlockRow(
+                    signedIn.account.name,
+                    Modifier.testTag("setup.signedIn"),
+                    subtitle = stringResource(if (signedIn.offline) R.string.accounts_offline else R.string.accounts_owns_game),
+                    leading = { PixelIcon(PixelGlyph.Head, size = 26.dp) },
+                    trailing = { Badge(stringResource(R.string.setup_signed_in), tone = Tone.Success) },
+                )
+            }
+        }
+        SignInStatus(accounts, showDone = false)
+        if (signedIn == null) {
+            BlockButton(
+                stringResource(R.string.accounts_sign_in),
+                { accounts.begin(context) },
+                Modifier.testTag("accounts.signIn"),
+                role = ButtonRole.Primary,
+                size = ButtonSize.Large,
+                icon = PixelGlyph.Head,
+                enabled = accounts.configured && !accounts.busy,
+                loading = accounts.busy,
+            )
+            if (BuildConfig.DEBUG && accounts.entries.none { it.offline }) {
+                BlockButton(stringResource(R.string.accounts_dev), accounts::addDevAccount, Modifier.testTag("accounts.dev"), size = ButtonSize.Small)
+            }
+        }
         BlockButton(
-            stringResource(if (graph.accounts.ready) R.string.setup_continue else R.string.setup_skip),
+            stringResource(if (signedIn != null) R.string.setup_continue else R.string.setup_skip),
             onNext,
             Modifier.testTag("setup.next"),
-            role = if (graph.accounts.ready) ButtonRole.Primary else ButtonRole.Secondary,
+            role = if (signedIn != null) ButtonRole.Primary else ButtonRole.Ghost,
         )
     }
 }

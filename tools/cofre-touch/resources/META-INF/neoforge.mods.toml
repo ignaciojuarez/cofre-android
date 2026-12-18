@@ -1,0 +1,19 @@
+# Cofre Touch for Android: NeoForge 26.2 only. The mod is mixins only (no entrypoint).
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "GPL-3.0-only"
+
+[[mods]]
+modId = "cofre_touch"
+version = "2.1.0"
+displayName = "Cofre Touch"
+description = "Cofre's Bedrock-style touch: the game turns taps, holds and the action buttons into attack, use, break, eat or interact by what you hold and aim at, and tells Cofre which icons to show. Bundled and installed by Cofre."
+
+[[mixins]]
+config = "cofre_touch.mixins.json"
+
+[[dependencies.cofre_touch]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.2,26.3)"
+side = "CLIENT"

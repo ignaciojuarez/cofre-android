@@ -84,6 +84,78 @@ class ImportModelTest {
         assertFalse(archive.exists(), "the picked copy is deleted once installed")
     }
 
+    @Test fun pastedLinksKeepTheVersionAndOnlyTrustModrinth() {
+        assertEquals(ImportModel.PackLink.Modrinth("fabulously", null), ImportModel.parseLink("modrinth.com/modpack/fabulously"))
+        assertEquals(ImportModel.PackLink.Modrinth("fabulously", "AbC123"), ImportModel.parseLink("https://modrinth.com/modpack/fabulously/version/AbC123"))
+        assertEquals(ImportModel.PackLink.Direct("https://cdn.example/p.mrpack"), ImportModel.parseLink("https://cdn.example/p.mrpack"))
+        for (bad in listOf("https://evilmodrinth.com/modpack/x", "https://modrinth.com.evil.net/modpack/x", "http://modrinth.com/modpack/x", "https://modrinth.com/mod/sodium", "https://user:pw@modrinth.com/modpack/x")) {
+            assertFailsWith<IllegalArgumentException>(bad) { ImportModel.parseLink(bad) }
+        }
+    }
+
+    @Test fun curseForgePacksRouteFilesByClassAndOptionalFailuresOnlyWarn() = runBlocking {
+        MockWebServer().use { server ->
+            val jar = "jar".toByteArray(); val zip = "zip".toByteArray()
+            fun sha1(b: ByteArray) = java.security.MessageDigest.getInstance("SHA-1").digest(b).joinToString("") { "%02x".format(it) }
+            fun file(mod: Int, id: Int, name: String, bytes: ByteArray) = """{"data":{"id":$id,"modId":$mod,"fileName":"$name","fileLength":${bytes.size},"downloadUrl":"${server.url("/dl/$name")}","hashes":[{"value":"${sha1(bytes)}","algo":1}]}}"""
+            server.dispatcher = object : mockwebserver3.Dispatcher() {
+                override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                    "/v1/mods" -> MockResponse(body = """{"data":[{"id":1,"name":"A","classId":6},{"id":2,"name":"B","classId":12},{"id":3,"name":"C","classId":6}]}""")
+                    "/v1/mods/1/files/10" -> MockResponse(body = file(1, 10, "a.jar", jar))
+                    "/v1/mods/2/files/20" -> MockResponse(body = file(2, 20, "b.zip", zip))
+                    "/dl/a.jar" -> MockResponse.Builder().body(okio.Buffer().write(jar)).build()
+                    "/dl/b.zip" -> MockResponse.Builder().body(okio.Buffer().write(zip)).build()
+                    else -> MockResponse(code = 404)
+                }
+            }
+            server.start()
+            val archive = File(temp.root, "cf.zip").also { f ->
+                ZipOutputStream(f.outputStream()).use { z ->
+                    z.putNextEntry(ZipEntry("manifest.json"))
+                    z.write("""{"name":"CF","minecraft":{"version":"26.2","modLoaders":[{"id":"neoforge-26.2.0.93","primary":true}]},"files":[{"projectID":1,"fileID":10},{"projectID":2,"fileID":20},{"projectID":3,"fileID":30,"required":false}]}""".toByteArray())
+                    z.closeEntry()
+                }
+            }
+            val store = InstanceStore(temp.newFolder("instances"))
+            val import = ImportModel(scope, store, ModFolderStore(File(temp.root, "mod-folders")), Modrinth(), { CurseForge("key", baseUrl = server.url("/v1/")) }, File(temp.root, "cache"), Dispatchers.IO)
+            import.open(archive.name) { archive }
+            assertIs<ImportPhase.Ready>(import.settle { it is ImportPhase.Ready || it is ImportPhase.Failed })
+            import.install()
+            val done = assertIs<ImportPhase.Done>(import.settle { it is ImportPhase.Done || it is ImportPhase.Failed })
+            assertEquals(1, done.warnings.size, "the optional file is left out, not the pack")
+            val dir = store.directory(done.instance)
+            assertTrue(File(dir, "mods/a.jar").isFile, "a mod goes to mods/")
+            assertTrue(File(dir, "resourcepacks/b.zip").isFile, "a resource pack goes to resourcepacks/, not mods/")
+            assertFalse(File(dir, "mods/b.zip").exists())
+        }
+    }
+
+    @Test fun aFailedRequiredCurseForgeFileRollsTheWholePackBack() = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = object : mockwebserver3.Dispatcher() {
+                override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                    "/v1/mods" -> MockResponse(body = """{"data":[{"id":1,"name":"A","classId":6}]}""")
+                    else -> MockResponse(code = 404)
+                }
+            }
+            server.start()
+            val archive = File(temp.root, "cf.zip").also { f ->
+                ZipOutputStream(f.outputStream()).use { z ->
+                    z.putNextEntry(ZipEntry("manifest.json"))
+                    z.write("""{"name":"CF","minecraft":{"version":"26.2","modLoaders":[{"id":"neoforge-26.2.0.93","primary":true}]},"files":[{"projectID":1,"fileID":10}]}""".toByteArray())
+                    z.closeEntry()
+                }
+            }
+            val root = temp.newFolder("instances")
+            val import = ImportModel(scope, InstanceStore(root), ModFolderStore(File(temp.root, "mod-folders")), Modrinth(), { CurseForge("key", baseUrl = server.url("/v1/")) }, File(temp.root, "cache"), Dispatchers.IO)
+            import.open(archive.name) { archive }
+            assertIs<ImportPhase.Ready>(import.settle { it is ImportPhase.Ready || it is ImportPhase.Failed })
+            import.install()
+            assertIs<ImportPhase.Failed>(import.settle { it is ImportPhase.Done || it is ImportPhase.Failed })
+            assertTrue(root.listFiles().orEmpty().isEmpty(), "no stage or half instance left")
+        }
+    }
+
     @Test fun curseForgeFilesGetAPlainNameAndTheirSha1() = runBlocking {
         MockWebServer().use { server ->
             server.start()

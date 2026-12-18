@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,8 +56,8 @@ import com.ignacio.cofre.design.Tone
 import com.ignacio.cofre.design.ValueRow
 import com.ignacio.cofre.design.block
 import com.ignacio.cofre.design.pageScroll
-import com.ignacio.cofre.kit.logs.ExitReason
 import com.ignacio.cofre.kit.logs.GameExitReport
+import com.ignacio.cofre.kit.logs.ReportBundle
 import com.ignacio.cofre.launch.Launcher
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -123,7 +123,7 @@ fun GameStoppedScreen(
 private fun ColumnScope.Message(stopped: Launcher.Stopped) {
     val report = stopped.report
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).block(BlockKind.Tinted(if (report.reason == ExitReason.Quit) Tone.Accent else Tone.Warn)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(48.dp).block(BlockKind.Tinted(if (report.reason in GameExitReport.closedReasons) Tone.Accent else Tone.Warn)), contentAlignment = Alignment.Center) {
             PixelIcon(PixelGlyph.Head, size = 26.dp)
         }
         Column {
@@ -202,11 +202,16 @@ private fun Actions(
 private fun snapshotDate(epochMillis: Long): String =
     SimpleDateFormat(DateFormat.getBestDateTimePattern(Locale.getDefault(), "MMMd"), Locale.getDefault()).format(Date(epochMillis))
 
+/** Exit code, reason and the log's last lines, redacted like Settings' log viewer; the log takes the height left. */
 @Composable
 private fun DetailsSheet(report: GameExitReport, onDismiss: () -> Unit) {
-    BlockSheet(onDismiss) {
+    val lines = remember(report.logTail) {
+        val names = ReportBundle.playerNames(report.logTail.joinToString("\n"))
+        report.logTail.map { ReportBundle.redact(it, names) }
+    }
+    BlockSheet(onDismiss, Modifier.testTag("stopped.details"), footer = { BlockButton(stringResource(R.string.close), onDismiss, fullWidth = false) }) {
         SheetHeader(stringResource(R.string.stopped_details), onDismiss)
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ValueRow(stringResource(R.string.stopped_exit_code), "${report.code}", {}, chevron = false)
             ValueRow(stringResource(R.string.stopped_reason), report.reason.name, {}, chevron = false)
             if (report.missingVulkanRequirements.isNotEmpty()) {
@@ -214,8 +219,8 @@ private fun DetailsSheet(report: GameExitReport, onDismiss: () -> Unit) {
             }
             SectionLabel(stringResource(R.string.launch_log))
             LogView(
-                report.logTail.map { LogLine("", "Log", it, if (GameExitReport.isError(it)) LogLevel.Error else LogLevel.Info) },
-                Modifier.fillMaxWidth().height(220.dp),
+                lines.map { LogLine("", "Log", it, if (GameExitReport.isError(it)) LogLevel.Error else LogLevel.Info) },
+                Modifier.fillMaxWidth().weight(1f).heightIn(min = 96.dp),
             )
         }
     }

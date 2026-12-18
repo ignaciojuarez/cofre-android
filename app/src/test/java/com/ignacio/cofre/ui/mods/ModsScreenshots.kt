@@ -57,7 +57,7 @@ abstract class ModsScreenshots(private val device: String) {
 
     @Composable
     private fun Browse() = BrowsePane(
-        ModsSamples.browse, selected = ModsSamples.sodium.route, updates = 1, hasCurseForge = true,
+        ModsSamples.browse, selected = ModsSamples.sodium.route, updates = 1,
         onQueryChange = {}, onOpen = {}, onLoadMore = {}, onRetry = {}, onFilters = {}, onInstalled = {}, onImport = {}, onAddKey = {},
         folder = ModsSamples.folderInfo, inFolder = ModsSamples.inFolder,
     )

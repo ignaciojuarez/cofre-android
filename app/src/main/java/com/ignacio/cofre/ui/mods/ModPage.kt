@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -41,8 +42,13 @@ import com.ignacio.cofre.design.Tone
 import com.ignacio.cofre.design.ValueRow
 import com.ignacio.cofre.design.controllerActions
 import com.ignacio.cofre.design.cycle
+import com.ignacio.cofre.kit.mods.VersionLabel
 import com.ignacio.cofre.kit.pages.Gallery
 import com.ignacio.cofre.kit.pages.ProjectPage
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /** M02 wired to its model: tab saved per page, changelog loaded on demand. */
 @Composable
@@ -53,6 +59,7 @@ internal fun ProjectRoute(
     onOpenUrl: (String) -> Unit,
     onGallery: (List<GalleryItem>, Int) -> Unit,
     modifier: Modifier = Modifier,
+    onTurnOn: () -> Unit = {},
 ) {
     val state by project.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(PageTab.About) }
@@ -63,6 +70,7 @@ internal fun ProjectRoute(
             when (state.action) {
                 PageAction.Get -> onGet(null)
                 PageAction.Update -> onGet(state.update?.versionId)
+                PageAction.TurnOn -> onTurnOn()
                 PageAction.Remove -> onRemove()
                 PageAction.Unavailable -> Unit
             }
@@ -73,6 +81,9 @@ internal fun ProjectRoute(
         onGallery = onGallery,
         onRetry = project::load,
         modifier = modifier,
+        onTurnOn = onTurnOn,
+        onSelect = project::select,
+        onChannel = project::channel,
     )
 }
 
@@ -89,6 +100,9 @@ internal fun ModPage(
     onGallery: (List<GalleryItem>, Int) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onTurnOn: () -> Unit = {},
+    onSelect: (String?) -> Unit = {},
+    onChannel: (ChannelFilter) -> Unit = {},
 ) {
     val p = state.summary
     val tabs = state.tabs
@@ -110,6 +124,8 @@ internal fun ModPage(
                 Banner(issue.badge + " · " + issue.reason, PixelGlyph.Ore, tone = issue.tone)
             }
             ActionButton(state, onAction)
+            // Off, with an update waiting: both are one press away.
+            if (state.canTurnOn && state.action != PageAction.TurnOn) BlockButton(stringResource(R.string.mods_turn_on), onTurnOn)
             Segmented(
                 selection = current,
                 onSelect = onTab,
@@ -127,7 +143,7 @@ internal fun ModPage(
                 else -> when (current) {
                     PageTab.About -> AboutTab(state.page)
                     PageTab.Gallery -> GalleryTab(state.page, onGallery, onOpenUrl)
-                    PageTab.Versions -> VersionsTab(state, onGetVersion)
+                    PageTab.Versions -> VersionsTab(state, onGetVersion, onSelect, onChannel, onChangelog)
                     PageTab.Changelog -> ChangelogTab(state, onChangelog)
                     PageTab.Links -> LinksTab(state, onOpenUrl)
                 }
@@ -143,6 +159,14 @@ private fun PageHeader(state: ProjectState) {
         ModIcon(state.page?.iconUrl ?: p.iconUrl, 64.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             CofreText(p.summary.ifEmpty { state.page?.summary.orEmpty() }, CofreTheme.type.secondary, color = CofreTheme.colors.inkSoft, maxLines = 3)
+            val author = state.page?.author ?: p.author
+            val updated = date(state.page?.updated ?: p.updated)
+            if (author != null || updated != null) {
+                CofreText(
+                    listOfNotNull(author?.let { stringResource(R.string.mods_by_author, it) }, updated?.let { stringResource(R.string.mods_updated_on, it) }).joinToString(" · "),
+                    CofreTheme.type.caption, color = CofreTheme.colors.muted, maxLines = 1,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Badge(sourceName(p.source))
                 p.downloads?.let { Meta("↓ " + count(it)) }
@@ -167,6 +191,7 @@ private fun ActionButton(state: ProjectState, onAction: () -> Unit) {
             onAction,
             role = ButtonRole.Primary,
         )
+        PageAction.TurnOn -> BlockButton(stringResource(R.string.mods_turn_on), onAction, role = ButtonRole.Primary)
         PageAction.Remove -> BlockButton(stringResource(R.string.mods_remove), onAction, role = ButtonRole.Danger)
         PageAction.Unavailable -> BlockButton(stringResource(R.string.mods_no_build), onAction, enabled = false)
     }
@@ -205,61 +230,142 @@ private fun GalleryTab(page: ProjectPage, onGallery: (List<GalleryItem>, Int) ->
     })
 }
 
+/**
+ * Every version, newest first, through the channel chips, a page of [VERSION_PAGE] at a time (no cutoff). Tapping a
+ * version selects it: what it needs (or why it can't go in) and its changelog show under it, with Get for exactly it.
+ */
 @Composable
-private fun VersionsTab(state: ProjectState, onGet: (String) -> Unit) {
+private fun VersionsTab(state: ProjectState, onGet: (String) -> Unit, onSelect: (String?) -> Unit, onChannel: (ChannelFilter) -> Unit, onChangelog: (String) -> Unit) {
     var all by rememberSaveable { mutableStateOf(false) }
-    val fitting = state.fitting
+    var shown by rememberSaveable { mutableIntStateOf(VERSION_PAGE) }
+    Segmented(
+        selection = state.channel,
+        onSelect = onChannel,
+        options = ChannelFilter.entries.map { it to channelLabel(it) },
+        small = true,
+    )
+    val fitting = state.shownFitting
     ListSection(label = stringResource(R.string.mods_versions_fit)) {
         if (fitting.isEmpty()) {
             CofreText(stringResource(R.string.mods_versions_none), CofreTheme.type.secondary, color = CofreTheme.colors.muted)
         }
-        fitting.forEach { VersionRow(it, fits = true, installed = it.id == state.installed?.mod?.versionId, onGet = onGet) }
+        fitting.take(shown).forEach { version ->
+            VersionRow(version, fits = true, installed = version.id == state.installed?.mod?.versionId, selected = version.id == state.selected, onSelect = onSelect)
+            if (version.id == state.selected) SelectedVersion(state, version, onGet, onChangelog)
+        }
+        if (fitting.size > shown) BlockButton(stringResource(R.string.mods_versions_more, minOf(VERSION_PAGE, fitting.size - shown)), { shown += VERSION_PAGE }, size = ButtonSize.Small, fullWidth = false)
     }
-    if (state.others.isNotEmpty()) {
+    val others = state.shownOthers
+    if (others.isNotEmpty()) {
         if (all) {
             ListSection(label = stringResource(R.string.mods_versions_other)) {
-                state.others.take(50).forEach { VersionRow(it, fits = false, installed = false, onGet = onGet) }
+                others.take(shown).forEach { version ->
+                    VersionRow(version, fits = false, installed = false, selected = version.id == state.selected, onSelect = onSelect)
+                    if (version.id == state.selected) SelectedVersion(state, version, onGet, onChangelog)
+                }
+                if (others.size > shown) BlockButton(stringResource(R.string.mods_versions_more, minOf(VERSION_PAGE, others.size - shown)), { shown += VERSION_PAGE }, size = ButtonSize.Small, fullWidth = false)
             }
         } else {
-            BlockButton(stringResource(R.string.mods_versions_show_all, state.others.size), { all = true }, size = ButtonSize.Small, fullWidth = false)
+            BlockButton(stringResource(R.string.mods_versions_show_all, others.size), { all = true }, size = ButtonSize.Small, fullWidth = false)
         }
     }
 }
 
+private const val VERSION_PAGE = 50
+
 @Composable
-private fun VersionRow(version: ProjectPage.Version, fits: Boolean, installed: Boolean, onGet: (String) -> Unit) {
-    val detail = (version.gameVersions.take(3) + version.loaders.take(2)).joinToString(" · ")
+private fun channelLabel(filter: ChannelFilter): String = stringResource(
+    when (filter) {
+        ChannelFilter.All -> R.string.mods_channel_all
+        ChannelFilter.Release -> R.string.mods_channel_release
+        ChannelFilter.Beta -> R.string.mods_channel_beta
+        ChannelFilter.Alpha -> R.string.mods_channel_alpha
+    },
+)
+
+@Composable
+private fun VersionRow(version: ProjectPage.Version, fits: Boolean, installed: Boolean, selected: Boolean, onSelect: (String?) -> Unit) {
+    val detail = (version.gameVersions.take(3) + version.loaders.take(2) + listOfNotNull(date(version.published))).joinToString(" · ")
     BlockRow(
         version.name,
         subtitle = detail,
         dimmed = !fits,
-        onClick = if (fits && !installed) ({ onGet(version.id) }) else null,
+        selected = selected,
+        onClick = { onSelect(if (selected) null else version.id) },
         trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (version.channel != "release") Badge(version.channel, tone = Tone.Warn)
                 when {
                     installed -> Badge(stringResource(R.string.mods_installed_badge), tone = Tone.Success)
-                    fits -> Meta(stringResource(R.string.mods_get))
+                    selected -> Badge(stringResource(R.string.mods_selected_version), tone = Tone.Accent)
                 }
             }
         },
     )
 }
 
+/** Under the selected version: what Get would add for exactly it, or why it can't go in; its changelog; Get. */
+@Composable
+private fun SelectedVersion(state: ProjectState, version: ProjectPage.Version, onGet: (String) -> Unit, onChangelog: (String) -> Unit) {
+    Column(Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val preview = state.preview?.takeIf { it.versionId == version.id }
+        val plan = preview?.plan
+        when {
+            preview == null || preview.loading -> BlockRow(stringResource(R.string.mods_planning), leading = { Spinner() })
+            preview.error != null -> Banner(preview.error, PixelGlyph.Cross, tone = Tone.Danger)
+            plan?.blocked != null -> Banner(plan.blocked.describe(state.summary.title), PixelGlyph.Cross, tone = Tone.Warn)
+            plan != null -> {
+                val lines = listOfNotNull(
+                    plan.required.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.mods_version_needs, it.joinToString { c -> c.title }) },
+                    plan.turnsOn.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.mods_version_turns_on, it.joinToString { m -> m.name }) },
+                    plan.present.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.mods_version_has, it.joinToString()) },
+                ).ifEmpty { listOf(stringResource(R.string.mods_version_ready)) }
+                lines.forEach { CofreText(it, CofreTheme.type.secondary, color = CofreTheme.colors.inkSoft) }
+            }
+        }
+        Changelog(state, version, onChangelog)
+        val installed = version.id == state.installed?.mod?.versionId
+        if (!installed) {
+            BlockButton(
+                stringResource(R.string.mods_get_version, VersionLabel.clean(version.name)),
+                { onGet(version.id) },
+                role = ButtonRole.Primary,
+                size = ButtonSize.Small,
+                fullWidth = false,
+                enabled = plan != null && plan.blocked == null,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ChangelogTab(state: ProjectState, onChangelog: (String) -> Unit) {
-    val version = state.fitting.firstOrNull() ?: state.page?.versions?.firstOrNull()
+    val version = state.changelogVersion
     if (version == null) {
         CofreText(stringResource(R.string.mods_versions_none), CofreTheme.type.secondary, color = CofreTheme.colors.muted)
         return
     }
-    LaunchedEffect(version.id) { onChangelog(version.id) }
     CofreText(version.name, CofreTheme.type.rowTitle)
+    Changelog(state, version, onChangelog)
+}
+
+/** One version's changelog: loading, the text, "none", or a failure with Retry. */
+@Composable
+private fun Changelog(state: ProjectState, version: ProjectPage.Version, onChangelog: (String) -> Unit) {
+    LaunchedEffect(version.id) { onChangelog(version.id) }
     when {
+        version.id in state.changelogFailed -> Banner(stringResource(R.string.mods_changelog_failed), PixelGlyph.Cross, tone = Tone.Warn) {
+            BlockButton(stringResource(R.string.mods_retry), { onChangelog(version.id) }, size = ButtonSize.Small)
+        }
         version.id !in state.changelogs -> BlockRow(stringResource(R.string.mods_loading_page), leading = { Spinner() })
         else -> state.changelogs[version.id]?.let { ProjectBody(it) }
             ?: CofreText(stringResource(R.string.mods_no_changelog), CofreTheme.type.secondary, color = CofreTheme.colors.muted)
     }
+}
+
+/** An ISO-8601 time as a short local date; null when missing or unreadable. */
+private fun date(iso: String?): String? = iso?.let {
+    runCatching { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault()).format(Instant.parse(it)) }.getOrNull()
 }
 
 @Composable

@@ -1,5 +1,6 @@
 package com.ignacio.cofre.ui.mods
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,12 +13,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -40,6 +47,10 @@ import com.ignacio.cofre.design.CofreTheme
 import com.ignacio.cofre.design.ColumnHeader
 import com.ignacio.cofre.design.ControllerAction
 import com.ignacio.cofre.design.EmptyState
+import com.ignacio.cofre.design.Field
+import com.ignacio.cofre.design.FieldKind
+import com.ignacio.cofre.design.ListSection
+import com.ignacio.cofre.design.ValueRow
 import com.ignacio.cofre.design.IconButton
 import com.ignacio.cofre.design.Pad
 import com.ignacio.cofre.design.PixelGlyph
@@ -54,6 +65,9 @@ import com.ignacio.cofre.design.controllerActions
 import com.ignacio.cofre.design.cycle
 import com.ignacio.cofre.design.pageScroll
 import com.ignacio.cofre.kit.common.ContentKind
+import com.ignacio.cofre.kit.compat.ContentCompatibility
+import com.ignacio.cofre.ui.common.Fmt
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.ignacio.cofre.kit.modfolders.AutoUpdate
 import com.ignacio.cofre.kit.mods.VersionLabel
 import com.ignacio.cofre.ui.folders.FolderBadges
@@ -76,6 +90,9 @@ internal class FolderActions(
     val onOpenInstance: (String) -> Unit = {},
     val onUndo: () -> Unit = {},
     val onDismiss: () -> Unit = {},
+    val onSearch: (String) -> Unit = {},
+    /** A tapped row: its catalog page when identified, else the local-details sheet. */
+    val onOpen: (InstalledRow) -> Unit = {},
 )
 
 /** The folder pane wired to its model. */
@@ -170,6 +187,9 @@ internal fun FolderPane(
                     },
                 )
             }
+            if (state.rows.isNotEmpty()) {
+                item(key = "search") { InstalledSearch(state.query, actions.onSearch) }
+            }
             if (state.tab == InstalledTab.Mods && state.rows.isNotEmpty()) {
                 item(key = "filters") {
                     ChipGroup(
@@ -214,6 +234,7 @@ internal fun FolderPane(
                                 row, busy = row.key in state.busy,
                                 onToggle = { actions.onToggle(row) }, onRemove = { actions.onRemove(row) },
                                 onUpdate = { actions.onUpdate(row) }, onPin = { actions.onPin(row) },
+                                onOpen = { actions.onOpen(row) },
                             )
                         }
                     }
@@ -229,6 +250,15 @@ internal fun FolderPane(
             }
         }
     }
+}
+
+/** Instant name search over the folder's rows. */
+@Composable
+private fun InstalledSearch(query: String, onSearch: (String) -> Unit) {
+    val field = rememberTextFieldState(query)
+    val search by rememberUpdatedState(onSearch)
+    LaunchedEffect(field) { snapshotFlow { field.text.toString() }.distinctUntilChanged().collect { search(it) } }
+    Field(field, label = stringResource(R.string.mods_search_installed), modifier = Modifier.fillMaxWidth(), kind = FieldKind.Search)
 }
 
 /** No folder to show: the instance's is gone, or there's no instance at all. */
@@ -260,8 +290,10 @@ private fun InstalledItemRow(
     onRemove: () -> Unit,
     onUpdate: () -> Unit,
     onPin: () -> Unit,
+    onOpen: () -> Unit = {},
 ) {
     val item = row.item
+    val open by rememberUpdatedState(onOpen)
     val glyph = when (item.kind) {
         ContentKind.Mods -> PixelGlyph.Ore
         ContentKind.DataPacks -> PixelGlyph.Paper
@@ -269,7 +301,10 @@ private fun InstalledItemRow(
     }
     BlockRow(
         item.name,
-        Modifier.controllerActions(ControllerAction(Pad.X, stringResource(R.string.mods_remove), onRemove)),
+        // A tap opens it; focus still lands on the switch, and the details button reaches it by controller.
+        Modifier
+            .controllerActions(ControllerAction(Pad.X, stringResource(R.string.mods_remove), onRemove))
+            .pointerInput(Unit) { detectTapGestures(onTap = { open() }) },
         dimmed = !item.enabled,
         leading = { ModIcon(null, 32.dp, glyph = glyph) },
         subtitleContent = {
@@ -297,6 +332,7 @@ private fun InstalledItemRow(
                     )
                 }
                 BlockSwitch(item.enabled, { onToggle() })
+                if (item.kind == ContentKind.Mods) IconButton(PixelGlyph.Book, stringResource(R.string.mods_details), onOpen)
                 IconButton(PixelGlyph.Cross, stringResource(R.string.mods_remove_named, item.name), onRemove)
             }
         },
@@ -313,6 +349,7 @@ internal fun SharedSheet(prompt: SharedPrompt, onBoth: () -> Unit, onCopy: () ->
 internal fun SharedContent(prompt: SharedPrompt, onBoth: () -> Unit, onCopy: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val verb = stringResource(
         when (prompt.kind) {
+            SharedChange.Get -> R.string.mods_shared_get
             SharedChange.Update, SharedChange.UpdateAll -> R.string.mods_shared_update
             SharedChange.Remove -> R.string.mods_shared_remove
             SharedChange.TurnOff -> R.string.mods_shared_turn_off
@@ -322,9 +359,10 @@ internal fun SharedContent(prompt: SharedPrompt, onBoth: () -> Unit, onCopy: () 
     val title = if (prompt.kind == SharedChange.UpdateAll) stringResource(R.string.mods_shared_update_all_title, prompt.item)
     else stringResource(R.string.mods_shared_title, verb, prompt.item)
     val first = rememberFirstFocus()
+    val scroll = rememberScrollState()
     Column(modifier) {
         SheetHeader(title, onDismiss)
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.pageScroll(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CofreText(stringResource(R.string.mods_shared_body, prompt.folder, prompt.others.joinToString()), CofreTheme.type.body)
             BlockButton(
                 if (prompt.others.size == 1) stringResource(R.string.mods_shared_both, verb) else stringResource(R.string.mods_shared_all, verb, prompt.others.size + 1),
@@ -358,9 +396,10 @@ internal fun RemovalContent(
     modifier: Modifier = Modifier,
 ) {
     var picked by remember(prompt) { mutableStateOf(prompt.extras.map { it.key }.toSet()) }
+    val scroll = rememberScrollState()
     Column(modifier) {
         SheetHeader(stringResource(R.string.mods_remove_question, prompt.row.item.name), onDismiss)
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.pageScroll(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (prompt.dependents.isNotEmpty()) {
                 Banner(stringResource(R.string.mods_dependents, prompt.dependents.joinToString()), PixelGlyph.Ore, tone = Tone.Warn)
             }
@@ -374,6 +413,42 @@ internal fun RemovalContent(
                 BlockButton(stringResource(R.string.mods_keep), onDismiss, Modifier.weight(1f))
                 BlockButton(stringResource(R.string.mods_remove), { onConfirm(picked) }, Modifier.weight(1f), role = ButtonRole.Danger)
             }
+        }
+    }
+}
+
+/** A jar no catalog knows (copied in by hand): its file, declared mod ids, version, size and the OpenGL scan. */
+@Composable
+internal fun LocalDetailsSheet(details: LocalDetails, onDismiss: () -> Unit) {
+    BlockSheet(onDismiss, hugsContent = true) { LocalDetailsContent(details, onDismiss) }
+}
+
+@Composable
+internal fun LocalDetailsContent(details: LocalDetails, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val scroll = rememberScrollState()
+    val row = details.row
+    Column(modifier) {
+        SheetHeader(stringResource(R.string.mods_details_title, row.item.name), onDismiss)
+        Column(Modifier.pageScroll(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (row.mod?.projectId == null && row.item.kind == ContentKind.Mods) {
+                CofreText(stringResource(R.string.mods_details_unknown), CofreTheme.type.secondary, color = CofreTheme.colors.muted)
+            }
+            ListSection {
+                ValueRow(stringResource(R.string.mods_details_file), details.file, {}, chevron = false)
+                if (details.modIds.isNotEmpty()) ValueRow(stringResource(R.string.mods_details_ids), details.modIds.joinToString(), {}, chevron = false)
+                details.version?.let { ValueRow(stringResource(R.string.mods_details_version), VersionLabel.clean(it), {}, chevron = false) }
+                ValueRow(stringResource(R.string.mods_details_size), Fmt.bytes(context, details.size), {}, chevron = false)
+                if (row.item.kind == ContentKind.Mods) {
+                    val scan = when {
+                        details.risk != null -> ContentCompatibility.glIssue(row.item.modID ?: row.item.id, row.item.name, details.risk)?.badge ?: stringResource(R.string.mods_details_scan_none)
+                        details.scanning -> stringResource(R.string.mods_details_scanning)
+                        else -> stringResource(R.string.mods_details_scan_unreadable)
+                    }
+                    ValueRow(stringResource(R.string.mods_details_scan), scan, {}, chevron = false)
+                }
+            }
+            row.issue?.let { Banner(it.reason, PixelGlyph.Ore, tone = it.tone) }
         }
     }
 }

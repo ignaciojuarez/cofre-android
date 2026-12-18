@@ -198,6 +198,32 @@ class CompatibilityTest {
         assertEquals("Needs NeoForge newer than 26.2.0.93.", MavenRange.needs("NeoForge", "(26.2.0.93,)", "26.2.0.93"))
         assertTrue(MavenRange.compare("26.2.0.93", "26.2.0.93-beta") > 0); assertEquals(0, MavenRange.compare("26.2", "26.2.0")); assertTrue(MavenRange.compare("1.10", "1.9") > 0)
     }
+    @Test fun theJarsFileNameNotItsDisplayNameMeetsFileNameRules() {
+        // "Iris" as a display name of an unrelated jar isn't Iris; a file named iris-… is.
+        assertNull(ContentCompatibility.issue("lighting", "Iris-style lighting", ContentKind.Mods, fileName = "lighting-1.0.jar"))
+        assertEquals("Iris", ContentCompatibility.issue("unknown", "Some mod", ContentKind.Mods, fileName = "iris-neoforge-1.9.jar")?.name)
+    }
+    @Test fun everyDeclaredModIdIsChecked() {
+        mod("bundle.jar", "[[mods]]\nmodId='helper'\n[[mods]]\nmodId='iris'\ndisplayName='Bundle'")
+        assertEquals("Iris", issues().getValue("bundle.jar").name, "the second mod id still counts")
+        assertTrue(ContentCompatibility.vouched("x", "Sodium", "0.9.2", modIds = listOf("sodium")), "vouching by an exact declared id")
+        assertFalse(ContentCompatibility.vouched("x", "Sodium", "0.9.2", modIds = listOf("sodium_extra")))
+        assertNotNull(ContentCompatibility.issue("sodium", "Sodium", ContentKind.Mods, "0.9.2", modIds = listOf("iris")), "a rule against one id beats another id's vouching")
+    }
+    @Test fun aShaderPackWithoutAShaderModIsNotReported() {
+        mod("plain.jar", "[[mods]]\nmodId='plain'")
+        File(root, "shaderpacks").mkdir(); File(root, "shaderpacks/Pack.zip").writeText("")
+        File(root, "config").mkdir(); File(root, "config/iris.properties").writeText("enableShaders=true\nshaderPack=Pack.zip")
+        assertTrue(issues().isEmpty())
+    }
+    @Test fun turningOffAShaderPackSwitchesTheInstancesOptionAndLeavesTheFile() {
+        File(root, "shaderpacks").mkdir(); File(root, "shaderpacks/Pack.zip").writeText("")
+        File(root, "config").mkdir(); File(root, "config/iris.properties").writeText("# Iris\nshaderPack=Pack.zip\nenableShaders=true\n")
+        ContentCompatibility.turnOff(listOf(CompatibilityIssue("Pack.zip", "Pack", ContentKind.Shaders, "needs OpenGL", file = "Pack.zip")), root)
+        assertTrue(File(root, "shaderpacks/Pack.zip").isFile, "the (maybe shared) pack isn't renamed")
+        assertEquals("# Iris\nshaderPack=Pack.zip\nenableShaders=false\n", File(root, "config/iris.properties").readText())
+        assertNull(com.ignacio.cofre.kit.content.ContentStore(root).activeShaderPack())
+    }
     @Test fun activeShaderIsReportedOnceWhenItsModIsAlreadyBlocked() {
         jar("mods/iris.jar", emptyMap()); File(root, "shaderpacks").mkdir(); File(root, "shaderpacks/Pack.zip").writeText("")
         File(root, "config").mkdir(); File(root, "config/iris.properties").writeText("enableShaders=true\nshaderPack=Pack.zip")

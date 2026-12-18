@@ -79,6 +79,17 @@ class VersionsTest {
         assertEquals(listOf("26.2.0.93", "26.2.0.9-beta"), versions.map { it.version })
         assertTrue(versions.first().installerUrl.endsWith("/26.2.0.93/neoforge-26.2.0.93-installer.jar"))
     }
+    @Test fun neoForgeBuildsSortNewestFirstWithStableBeforeBetaOnATie() {
+        val xml = listOf("26.2.0.9-beta", "26.2.0.93", "26.2.0.100-rc1", "26.2.0.100", "26.2.0.88", "26.2.0.93-alpha").joinToString("") { "<version>$it</version>" }
+        assertEquals(listOf("26.2.0.100", "26.2.0.100-rc1", "26.2.0.93", "26.2.0.93-alpha", "26.2.0.88", "26.2.0.9-beta"), NeoForgeVersion.parseMetadata(xml).map { it.version })
+        assertTrue(NeoForgeVersion("26.2.0.9-beta").prerelease); assertTrue(NeoForgeVersion.isPrerelease("26.2.0.100-rc1")); assertFalse(NeoForgeVersion("26.2.0.93").prerelease)
+        assertEquals(93, NeoForgeVersion.build("26.2.0.93-beta"))
+    }
+    @Test fun latestStableAndMergeKeepThePinOffline() {
+        assertEquals("26.2.0.93", NeoForgeVersion.latestStable(listOf("26.2.0.94-beta", "26.2.0.93", "26.2.0.88"), "x"))
+        assertEquals("26.2.0.93", NeoForgeVersion.latestStable(emptyList(), "26.2.0.93"))
+        assertEquals(listOf("26.2.0.95", "26.2.0.93", "26.2.0.9-beta"), NeoForgeVersion.merged(listOf("26.2.0.95"), "26.2.0.93", "26.2.0.9-beta", null, "26.2.0.93"))
+    }
     @Test fun inheritanceCycleIsRejected() = runBlocking {
         assertFailsWith<IllegalArgumentException> { Versions().resolve(VersionJson("a", inheritsFrom = "b")) { VersionJson("b", inheritsFrom = "a") } }
     }

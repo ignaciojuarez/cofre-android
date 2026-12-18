@@ -69,6 +69,33 @@ class CatalogTest {
         assertEquals("Not on Vulkan", shader.issue?.badge)
     }
 
+    @Test fun curseForgeSearchesTheKindsClassAndScopesTheLoaderToModsAndPacks() = runBlocking {
+        val cf = CurseForge("user-key", http, server.url("/v1/"))
+        for ((kind, want) in listOf(ContentKind.Mods to ("6" to "6"), ContentKind.ResourcePacks to ("12" to null), ContentKind.Shaders to ("6552" to null), ContentKind.DataPacks to ("6945" to null), ContentKind.Modpacks to ("4471" to "6"))) {
+            server.enqueue(MockResponse(body = """{"data":[{"id":7,"name":"P","classId":${want.first},"authors":[{"name":"Ana"}],"dateModified":"2026-11-01T00:00:00Z","downloadCount":1234.0}]}"""))
+            val hit = catalog(cf).search(BrowseQuery(kind = kind, source = ProjectPage.Source.CurseForge), 0, 30).single()
+            val url = server.takeRequest().url
+            assertEquals(want.first, url.queryParameter("classId"), "$kind")
+            assertEquals(want.second, url.queryParameter("modLoaderType"), "$kind")
+            assertEquals(kind, hit.kind); assertEquals("Ana", hit.author); assertEquals(1234L, hit.downloads)
+        }
+    }
+
+    @Test fun dataPackSearchesKeepTheKindWhenModrinthSaysMod() = runBlocking {
+        server.enqueue(MockResponse(body = """{"hits":[{"project_id":"dp1","slug":"terralith","title":"Terralith","project_type":"mod"}]}"""))
+        val hit = catalog().search(BrowseQuery(kind = ContentKind.DataPacks), 0, 30).single()
+        assertEquals(ContentKind.DataPacks, hit.kind)
+        server.takeRequest()
+        server.enqueue(MockResponse(body = """{"hits":[{"project_id":"m1","slug":"x","title":"X","project_type":"resourcepack"}]}"""))
+        assertEquals(ContentKind.ResourcePacks, catalog().search(BrowseQuery(kind = ContentKind.Mods), 0, 30).single().kind, "other kinds follow Modrinth")
+    }
+
+    @Test fun clientSideAndResolutionFiltersGoOnTheWire() {
+        assertTrue(listOf("client_side:required", "client_side:optional") in searched(BrowseQuery(filters = ProjectFilters(clientSide = true))))
+        val packs = searched(BrowseQuery(kind = ContentKind.ResourcePacks, filters = ProjectFilters(resolutions = setOf("32x", "16x"))))
+        assertTrue(listOf("categories:16x", "categories:32x") in packs, "$packs")
+    }
+
     @Test fun curseForgeSearchesWithTheUsersKey() = runBlocking {
         server.enqueue(MockResponse(body = """{"data":[{"id":238222,"name":"JEI","summary":"Items","links":{"websiteUrl":"https://www.curseforge.com/minecraft/mc-mods/jei"}}]}"""))
         val cf = CurseForge("user-key", http, server.url("/v1/"))

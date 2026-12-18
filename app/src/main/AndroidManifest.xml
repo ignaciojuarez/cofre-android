@@ -53,7 +53,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Microsoft sign-in comes back here from the Custom Tab (redirect URI cofre://auth). -->
+        <!-- Microsoft sign-in comes back here from the browser: ms-xal-<id>://auth for a Live client ID, else cofre://auth
+             (microsoftRedirectScheme in app/build.gradle.kts). -->
         <activity
             android:name=".accounts.AuthRedirectActivity"
             android:exported="true"
@@ -64,7 +65,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="cofre" android:host="auth" />
+                <data android:scheme="${microsoftRedirectScheme}" android:host="auth" />
             </intent-filter>
         </activity>
 

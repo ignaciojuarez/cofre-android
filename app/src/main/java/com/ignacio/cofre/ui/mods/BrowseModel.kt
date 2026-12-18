@@ -21,8 +21,12 @@ data class BrowseState(
     val loadingMore: Boolean = false,
     val endReached: Boolean = false,
     val error: String? = null,
+    /** The next page failed; the list ends in a Retry row instead of loading again on every scroll. */
+    val moreError: String? = null,
     /** False while CurseForge is picked without a key. */
     val sourceReady: Boolean = true,
+    /** Where the provider's next page starts: rows it sent, counted before duplicates are dropped. */
+    val nextOffset: Int = 0,
 )
 
 /**
@@ -72,23 +76,35 @@ class BrowseModel(
     fun loadMore() {
         val now = mutable.value
         val settled = now.query == searched
-        if (!settled || now.loadingMore || now.searching || now.endReached || now.results.isEmpty() || more?.isActive == true) return
+        if (!settled || now.loadingMore || now.searching || now.endReached || now.moreError != null || now.results.isEmpty() || more?.isActive == true) return
         val query = now.query
+        val offset = now.nextOffset
         more = scope.launch {
-            mutable.update { it.copy(loadingMore = true) }
+            mutable.update { it.copy(loadingMore = true, moreError = null) }
             try {
-                val page = search(query, now.results.size, pageSize)
+                val page = search(query, offset, pageSize)
                 mutable.update { s ->
                     if (s.query != query) s
-                    else s.copy(results = (s.results + page).distinctBy { it.id }, loadingMore = false, endReached = page.size < pageSize)
+                    else s.copy(
+                        results = (s.results + page).distinctBy { it.source to it.id },
+                        loadingMore = false,
+                        endReached = page.size < pageSize,
+                        nextOffset = offset + page.size,
+                    )
                 }
             } catch (cancelled: CancellationException) {
                 mutable.update { it.copy(loadingMore = false) }
                 throw cancelled
             } catch (e: Exception) {
-                mutable.update { it.copy(loadingMore = false, error = e.message ?: e.javaClass.simpleName) }
+                mutable.update { it.copy(loadingMore = false, moreError = e.message ?: e.javaClass.simpleName) }
             }
         }
+    }
+
+    /** The Retry row under the list: fetch the page that failed. */
+    fun retryMore() {
+        mutable.update { it.copy(moreError = null) }
+        loadMore()
     }
 
     private suspend fun run(query: BrowseQuery) {
@@ -96,11 +112,11 @@ class BrowseModel(
             mutable.update { it.copy(results = emptyList(), searching = false, error = null, sourceReady = false) }
             return
         }
-        mutable.update { it.copy(searching = true, error = null, endReached = false) }
+        mutable.update { it.copy(searching = true, error = null, moreError = null, endReached = false) }
         try {
             val page = search(query, 0, pageSize)
             searched = query
-            mutable.update { it.copy(results = page, searching = false, endReached = page.size < pageSize) }
+            mutable.update { it.copy(results = page.distinctBy { p -> p.source to p.id }, searching = false, endReached = page.size < pageSize, nextOffset = page.size) }
         } catch (cancelled: CancellationException) {
             mutable.update { it.copy(searching = false) }
             throw cancelled

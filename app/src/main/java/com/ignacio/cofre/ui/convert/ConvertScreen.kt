@@ -22,7 +22,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -31,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -59,6 +64,8 @@ import com.ignacio.cofre.design.ProgressBar
 import com.ignacio.cofre.design.Radio
 import com.ignacio.cofre.design.ScreenFocus
 import com.ignacio.cofre.design.Segmented
+import com.ignacio.cofre.design.PickerOption
+import com.ignacio.cofre.design.SearchablePickerSheet
 import com.ignacio.cofre.design.SelectButton
 import com.ignacio.cofre.design.SheetHeader
 import com.ignacio.cofre.design.Spinner
@@ -167,13 +174,22 @@ fun ConvertScreen(
     }
     model.askMetered?.let { bytes ->
         val context = LocalContext.current
-        BlockSheet(model::dismissMetered, hugsContent = true) {
+        BlockSheet(
+            model::dismissMetered,
+            hugsContent = true,
+            scrollable = true,
+            footer = {
+                BlockButton(stringResource(R.string.convert_metered_wait), model::dismissMetered, Modifier.weight(1f))
+                BlockButton(stringResource(R.string.convert_metered_now), { model.create(approvedMetered = true) }, Modifier.weight(1f), role = ButtonRole.Primary)
+            },
+        ) {
             SheetHeader(stringResource(R.string.convert_metered_title), model::dismissMetered)
-            Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CofreText(stringResource(R.string.convert_metered, Fmt.bytes(context, bytes)), CofreTheme.type.secondary, color = CofreTheme.colors.inkSoft)
-                BlockButton(stringResource(R.string.convert_metered_now), { model.create(approvedMetered = true) }, role = ButtonRole.Primary)
-                BlockButton(stringResource(R.string.convert_metered_wait), model::dismissMetered)
-            }
+            CofreText(
+                stringResource(R.string.convert_metered, Fmt.bytes(context, bytes)),
+                CofreTheme.type.secondary,
+                Modifier.padding(horizontal = 16.dp).padding(top = 8.dp),
+                color = CofreTheme.colors.inkSoft,
+            )
         }
     }
 }
@@ -203,6 +219,7 @@ private fun TargetBar(model: ConvertModel, modifier: Modifier = Modifier) {
     val folder = model.folder
     val busy = model.applying != null
     val betas = stringResource(R.string.convert_betas)
+    var pickingVersion by rememberSaveable { mutableStateOf(false) }
     FlowRow(
         modifier.fillMaxWidth().block().padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -217,14 +234,24 @@ private fun TargetBar(model: ConvertModel, modifier: Modifier = Modifier) {
             stringResource(R.string.convert_loader), target.loader, { if (!busy) model.retarget(target.copy(loader = it)) },
             LOADERS.map { it to it.displayName }, Modifier.width(170.dp),
         )
-        SelectButton(
-            stringResource(R.string.convert_version), target.gameVersion, { if (!busy) model.retarget(target.copy(gameVersion = it)) },
-            model.versions.map { it to it }, Modifier.width(130.dp),
-        )
+        BlockButton(target.gameVersion, { pickingVersion = true }, Modifier.width(130.dp).testTag("convert.version"), enabled = !busy, fullWidth = false)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             BlockSwitch(target.includeBeta, { if (!busy) model.retarget(target.copy(includeBeta = it)) }, Modifier.semantics { contentDescription = betas })
             Caption(stringResource(R.string.convert_betas))
         }
+    }
+    if (pickingVersion) {
+        SearchablePickerSheet(
+            stringResource(R.string.convert_version),
+            (model.versions + target.gameVersion).distinct().map { v ->
+                PickerOption(v, v, badge = stringResource(R.string.build_recommended).takeIf { v == com.ignacio.cofre.kit.common.Target.GAME_VERSION })
+            },
+            target.gameVersion,
+            onSelect = { pickingVersion = false; if (!busy && it.id != target.gameVersion) model.retarget(target.copy(gameVersion = it.id)) },
+            onDismiss = { pickingVersion = false },
+            modifier = Modifier.testTag("convert.versionPicker"),
+            searchPlaceholder = stringResource(R.string.search),
+        )
     }
 }
 

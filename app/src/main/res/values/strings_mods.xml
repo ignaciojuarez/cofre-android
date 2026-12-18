@@ -171,4 +171,44 @@
     <string name="mods_shared_both">%1$s both</string>
     <string name="mods_shared_all">%1$s all %2$d</string>
     <string name="mods_shared_copy">Copy folder for %1$s only</string>
+    <string name="mods_shared_get">Add</string>
+
+    <!-- Parity: browse status, version picking, local details, installs in Downloads. -->
+    <string name="mods_turn_on">Turn on</string>
+    <string name="mods_retry">Retry</string>
+    <string name="mods_load_more_failed">Couldn\'t load more</string>
+    <string name="mods_badge_on">In folder · on</string>
+    <string name="mods_by_author">by %1$s</string>
+    <string name="mods_updated_on">Updated %1$s</string>
+    <string name="mods_channel_all">All</string>
+    <string name="mods_channel_release">Release</string>
+    <string name="mods_channel_beta">Beta</string>
+    <string name="mods_channel_alpha">Alpha</string>
+    <string name="mods_versions_more">Show %1$d more</string>
+    <string name="mods_selected_version">Selected</string>
+    <string name="mods_get_version">Get %1$s</string>
+    <string name="mods_version_needs">Also installs: %1$s</string>
+    <string name="mods_version_turns_on">Turns on: %1$s</string>
+    <string name="mods_version_has">Already has: %1$s</string>
+    <string name="mods_version_ready">Nothing else needed.</string>
+    <string name="mods_changelog_failed">Couldn\'t load the changelog.</string>
+    <string name="mods_client_side">Runs on the client</string>
+    <string name="mods_client_side_detail">Hides server-only mods</string>
+    <string name="mods_resolution">Resolution</string>
+    <string name="mods_search_installed">Search this folder</string>
+    <string name="mods_details_title">%1$s</string>
+    <string name="mods_details_unknown">Not found on Modrinth or CurseForge: Cofre can\'t update it.</string>
+    <string name="mods_details_file">File</string>
+    <string name="mods_details_ids">Mod IDs</string>
+    <string name="mods_details_version">Version</string>
+    <string name="mods_details_size">Size</string>
+    <string name="mods_details_scan">OpenGL scan</string>
+    <string name="mods_details_scanning">Scanning…</string>
+    <string name="mods_details_scan_none">No direct OpenGL calls found</string>
+    <string name="mods_details_scan_unreadable">Couldn\'t read the jar</string>
+    <string name="mods_details">Details</string>
+    <string name="mods_import_warnings">Left out %1$d optional files</string>
+    <string name="downloads_installing_one">Installing %1$s</string>
+    <string name="downloads_installing_many">Installing %1$d</string>
+    <string name="downloads_install_files">%1$d of %2$d files</string>
 </resources>

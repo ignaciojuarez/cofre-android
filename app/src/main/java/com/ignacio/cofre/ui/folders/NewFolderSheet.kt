@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.ignacio.cofre.R
@@ -34,7 +35,9 @@ import com.ignacio.cofre.design.Pad
 import com.ignacio.cofre.design.PixelGlyph
 import com.ignacio.cofre.design.SectionLabel
 import com.ignacio.cofre.design.Segmented
-import com.ignacio.cofre.design.SelectButton
+import com.ignacio.cofre.design.ButtonSize
+import com.ignacio.cofre.design.PickerOption
+import com.ignacio.cofre.design.SearchablePickerSheet
 import com.ignacio.cofre.design.SheetHeader
 import com.ignacio.cofre.design.ToggleRow
 import com.ignacio.cofre.design.Tone
@@ -46,6 +49,9 @@ import com.ignacio.cofre.kit.modfolders.AutoUpdate
 import com.ignacio.cofre.kit.modfolders.ConvertTarget
 import com.ignacio.cofre.kit.modfolders.ModFolder
 import com.ignacio.cofre.kit.options.PresetCatalog
+import com.ignacio.cofre.ui.common.PickerRow
+import com.ignacio.cofre.ui.instances.Library
+import com.ignacio.cofre.ui.instances.NeoForgeBuildPicker
 
 /**
  * New mod folder: a name; start from Empty, an instance, a folder or a .mrpack; the game version and loader (or
@@ -96,6 +102,8 @@ fun NewFolderContent(
     var link by rememberSaveable { mutableStateOf(false) }
     /** The instance "Match an instance" last picked, which "Link to … now" offers too. */
     var matched by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Which picker sheet is open. */
+    var picking by rememberSaveable { mutableStateOf<FolderPick?>(null) }
     val name = rememberTextFieldState(suggestName(first?.takeIf { start == FolderStart.Instance }?.let { "${it.name} mods" } ?: "Mods"))
     val nameFocus = rememberFirstFocus()
 
@@ -137,6 +145,8 @@ fun NewFolderContent(
         )
     }
 
+    // "Any build" plays the runtime's pin (the handheld preset's build), never whatever the server lists first.
+    val anyBuild = stringResource(R.string.folders_any_build_recommended, loader.displayName, Library.handheld.loaderVersion)
     Column(modifier.controllerActions(ControllerAction(Pad.Start, stringResource(R.string.folders_create), ::submit))) {
         SheetHeader(stringResource(R.string.folders_new_title), onDismiss)
         Column(
@@ -168,14 +178,12 @@ fun NewFolderContent(
                 FolderStart.Instance -> {
                     if (instances.isEmpty()) Note(stringResource(R.string.folders_no_instances))
                     else {
-                        SelectButton(
+                        PickerRow(
                             stringResource(R.string.folders_start_instance),
-                            instanceId ?: "",
-                            { id ->
-                                instanceId = id
-                                instances.firstOrNull { it.id == id }?.let { matchTo(it.gameVersion, it.loader, it.loaderVersion) }
-                            },
-                            instances.map { it.id to it.name },
+                            sourceInstance?.name ?: "",
+                            { picking = FolderPick.Instance },
+                            Modifier.testTag("newFolder.instance"),
+                            glyph = PixelGlyph.Grass,
                         )
                         Note(stringResource(R.string.folders_start_instance_note))
                     }
@@ -183,14 +191,12 @@ fun NewFolderContent(
                 FolderStart.Folder -> {
                     if (folders.isEmpty()) Note(stringResource(R.string.folders_none))
                     else {
-                        SelectButton(
+                        PickerRow(
                             stringResource(R.string.folders_start_folder),
-                            folderId ?: "",
-                            { id ->
-                                folderId = id
-                                folders.firstOrNull { it.id == id }?.let { matchTo(it.gameVersion, it.loader, it.loaderVersion); autoUpdate = it.autoUpdate }
-                            },
-                            folders.map { it.id to it.name },
+                            sourceFolder?.name ?: "",
+                            { picking = FolderPick.Folder },
+                            Modifier.testTag("newFolder.folder"),
+                            glyph = PixelGlyph.Chest,
                         )
                         Note(stringResource(R.string.folders_start_folder_note))
                     }
@@ -205,35 +211,26 @@ fun NewFolderContent(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionLabel(stringResource(R.string.folders_game_and_loader), Modifier.weight(1f))
                     if (instances.isNotEmpty()) {
-                        SelectButton(
-                            stringResource(R.string.folders_match_instance),
-                            matched ?: "",
-                            { id ->
-                                matched = id
-                                instances.firstOrNull { it.id == id }?.let { matchTo(it.gameVersion, it.loader, it.loaderVersion) }
-                            },
-                            listOf("" to stringResource(R.string.folders_match_instance)) + instances.map { it.id to it.name },
-                            compact = true,
+                        BlockButton(
+                            instances.firstOrNull { it.id == matched }?.name ?: stringResource(R.string.folders_match_instance),
+                            { picking = FolderPick.Match },
+                            Modifier.testTag("newFolder.match"),
+                            role = ButtonRole.Ghost,
+                            size = ButtonSize.Small,
                         )
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SelectButton(
-                        stringResource(R.string.folders_game_version),
-                        game,
-                        { game = it; if (it != Target.GAME_VERSION) build = null },
-                        (versions + game).distinct().map { it to it },
-                        Modifier.width(150.dp),
-                    )
+                    BlockButton(game, { picking = FolderPick.Version }, Modifier.width(150.dp).testTag("newFolder.version"), fullWidth = false)
                     Segmented(loader, { loader = it; if (it != Target.LOADER) build = null }, FolderLoaders.map { it to it.displayName }, Modifier.weight(1f))
                 }
                 if (playable) {
-                    SelectButton(
+                    PickerRow(
                         stringResource(R.string.folders_loader_build),
-                        build ?: "",
-                        { build = it.ifEmpty { null } },
-                        listOf("" to stringResource(R.string.folders_any_build, game, builds.firstOrNull() ?: "")) +
-                            builds.map { it to stringResource(R.string.folders_build, loader.displayName, it) },
+                        build?.let { stringResource(R.string.folders_build, loader.displayName, it) } ?: anyBuild,
+                        { picking = FolderPick.Build },
+                        Modifier.testTag("newFolder.build"),
+                        glyph = PixelGlyph.NeoForge,
                     )
                 } else {
                     Banner(
@@ -280,7 +277,62 @@ fun NewFolderContent(
             )
         }
     }
+
+    when (picking) {
+        null -> Unit
+        FolderPick.Instance, FolderPick.Match -> {
+            val match = picking == FolderPick.Match
+            SearchablePickerSheet(
+                stringResource(if (match) R.string.folders_match_instance else R.string.folders_start_instance),
+                instances.map { PickerOption(it.id, it.name, "${it.loader.displayName} ${it.loaderVersion ?: it.gameVersion}") },
+                if (match) matched else instanceId,
+                onSelect = { option ->
+                    if (match) matched = option.id else instanceId = option.id
+                    instances.firstOrNull { it.id == option.id }?.let { matchTo(it.gameVersion, it.loader, it.loaderVersion) }
+                    picking = null
+                },
+                onDismiss = { picking = null },
+                searchPlaceholder = stringResource(R.string.search),
+                showSearch = instances.size > 6,
+            )
+        }
+        FolderPick.Folder -> SearchablePickerSheet(
+            stringResource(R.string.folders_start_folder),
+            folders.map { PickerOption(it.id, it.name, it.label) },
+            folderId,
+            onSelect = { option ->
+                folderId = option.id
+                folders.firstOrNull { it.id == option.id }?.let { matchTo(it.gameVersion, it.loader, it.loaderVersion); autoUpdate = it.autoUpdate }
+                picking = null
+            },
+            onDismiss = { picking = null },
+            searchPlaceholder = stringResource(R.string.search),
+            showSearch = folders.size > 6,
+        )
+        FolderPick.Version -> SearchablePickerSheet(
+            stringResource(R.string.folders_game_version),
+            (listOf(Target.GAME_VERSION) + versions + game).distinct().map { v ->
+                PickerOption(v, v, badge = stringResource(R.string.build_recommended).takeIf { v == Target.GAME_VERSION })
+            },
+            game,
+            onSelect = { option -> game = option.id; if (option.id != Target.GAME_VERSION) build = null; picking = null },
+            onDismiss = { picking = null },
+            searchPlaceholder = stringResource(R.string.search),
+        )
+        FolderPick.Build -> NeoForgeBuildPicker(
+            builds,
+            build ?: ANY_BUILD,
+            { build = it.takeIf { id -> id != ANY_BUILD } },
+            { picking = null },
+            extra = listOf(PickerOption(ANY_BUILD, anyBuild)),
+        )
+    }
 }
+
+private enum class FolderPick { Instance, Folder, Match, Version, Build }
+
+/** The "Any build" row's id in the build picker. */
+private const val ANY_BUILD = "any"
 
 @Composable
 private fun Note(text: String) = CofreText(text, CofreTheme.type.caption, color = CofreTheme.colors.muted)
