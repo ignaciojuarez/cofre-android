@@ -106,4 +106,19 @@ class InstalledModelTest {
         installed.settle { it.rows.size == 2 }
         assertTrue(File(instance, "mods/app.jar").isFile)
     }
+
+    @Test fun searchFiltersByNameOrFileAsTypedAndKeepsTheChips() {
+        val state = ModsSamples.installed
+        assertEquals(listOf("Sodium"), state.copy(query = "sod").shown.map { it.item.name })
+        assertEquals(listOf("Distant Horizons"), state.copy(query = "26.2.jar").shown.map { it.item.name }, "file names count")
+        assertEquals(state.rows.size, state.copy(query = "  ").shown.size)
+        assertTrue(state.copy(query = "sod", filter = InstalledFilter.Updates).shown.isEmpty(), "search and chips both apply")
+    }
+
+    @Test fun identityIsSourceAware() {
+        val row = ModsSamples.installed.rows.first()
+        assertEquals("modrinth:AANobbMI", row.identity)
+        assertEquals("curseforge:AANobbMI", row.copy(source = "curseforge").identity)
+        assertNull(ModsSamples.installed.rows[1].identity, "an unidentified jar has none")
+    }
 }

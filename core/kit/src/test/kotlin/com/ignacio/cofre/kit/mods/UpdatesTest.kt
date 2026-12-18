@@ -61,6 +61,42 @@ class UpdatesTest {
         }
     }
 
+    @Test fun aNewerBetaNeverHidesANewerRelease() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val a = jar("a-1.jar", "a")
+            val release = version(server, "a")
+            val beta = Modrinth.Version("a-3", "a", "a", "3", listOf("26.2"), listOf("neoforge"), "beta", files = listOf(Modrinth.File(mapOf("sha1" to "c".repeat(40)), server.url("/a-3.jar").toString(), "a-3.jar", 1, true)))
+            val current = Modrinth.Version("a-1", "a", "a", "1", listOf("26.2"), listOf("neoforge"), files = listOf(Modrinth.File(mapOf("sha1" to a), server.url("/a-1.jar").toString(), "a-1.jar", 1, true)))
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                    "/v2/version_files/update" -> MockResponse(body = Kit.json.encodeToString(mapOf(a to beta)))
+                    "/v2/project/a/version" -> MockResponse(body = Kit.json.encodeToString(listOf(beta, release, current)))
+                    else -> MockResponse(code = 404)
+                }
+            }
+            assertEquals("a-2", ModUpdates.check(root, Modrinth(baseUrl = server.url("/v2/"))).single().target.versionId, "the release, not nothing")
+            assertEquals("a-3", ModUpdates.check(root, Modrinth(baseUrl = server.url("/v2/")), includeBeta = true).single().target.versionId)
+        }
+    }
+
+    @Test fun aBetaOverTheCurrentReleaseShowsNoUpdate() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val a = jar("a-1.jar", "a")
+            val beta = version(server, "a", "beta")
+            val current = Modrinth.Version("a-1", "a", "a", "1", listOf("26.2"), listOf("neoforge"), files = listOf(Modrinth.File(mapOf("sha1" to a), server.url("/a-1.jar").toString(), "a-1.jar", 1, true)))
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                    "/v2/version_files/update" -> MockResponse(body = Kit.json.encodeToString(mapOf(a to beta)))
+                    "/v2/project/a/version" -> MockResponse(body = Kit.json.encodeToString(listOf(beta, current)))
+                    else -> MockResponse(code = 404)
+                }
+            }
+            assertTrue(ModUpdates.check(root, Modrinth(baseUrl = server.url("/v2/"))).isEmpty())
+        }
+    }
+
     @Test fun applyKeepsTurnedOffJarsOffAndSnapshotsFirst() = runBlocking {
         MockWebServer().use { server ->
             server.start()

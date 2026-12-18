@@ -4,6 +4,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -14,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -29,7 +32,8 @@ import com.ignacio.cofre.design.BlockButton
 import com.ignacio.cofre.design.BlockRow
 import com.ignacio.cofre.design.ButtonRole
 import com.ignacio.cofre.design.ButtonSize
-import com.ignacio.cofre.design.Chevron
+import com.ignacio.cofre.design.CofreText
+import com.ignacio.cofre.design.CofreTheme
 import com.ignacio.cofre.design.ColumnHeader
 import com.ignacio.cofre.design.ControllerAction
 import com.ignacio.cofre.design.EmptyState
@@ -82,6 +86,7 @@ private fun InstanceList(graph: AppGraph) {
     val startSearch: () -> Unit = { if (searching) search.requestFocus() else searching = true }
     val text = query.text.toString().trim()
     val shown = library.instances.filter { text.isEmpty() || it.name.contains(text, ignoreCase = true) }
+    var actionsFor by rememberSaveable { mutableStateOf<String?>(null) }
     Column(Modifier.controllerActions(ControllerAction(Pad.Y, stringResource(R.string.search), startSearch))) {
         ColumnHeader(stringResource(R.string.section_instances)) {
             BlockButton(stringResource(R.string.search), startSearch, size = ButtonSize.Small)
@@ -101,7 +106,7 @@ private fun InstanceList(graph: AppGraph) {
                     BlockButton(stringResource(R.string.instances_new_long), { nav.newInstance = true }, role = ButtonRole.Primary)
                 }
                 shown.isEmpty() -> EmptyState(stringResource(R.string.instances_no_match), stringResource(R.string.instances_no_match_body), PixelGlyph.Book)
-                else -> Groups(shown, selected = nav.instance, onOpen = { nav.instance = it })
+                else -> Groups(shown, selected = nav.instance, onOpen = { nav.instance = it }, onMore = { actionsFor = it })
             }
             if (library.deleted.isNotEmpty()) {
                 ListSection(label = stringResource(R.string.instances_recently_deleted)) {
@@ -123,6 +128,7 @@ private fun InstanceList(graph: AppGraph) {
             BlockButton(stringResource(R.string.instances_import), { importer.launch(arrayOf("application/zip", "application/octet-stream")) }, icon = PixelGlyph.Chest)
         }
     }
+    InstanceActionsHost(graph, actionsFor, onClose = { actionsFor = null })
 }
 
 /** Favourites first, then each group (alphabetical), then the rest. */
@@ -131,39 +137,50 @@ private fun Groups(
     shown: List<Instance>,
     selected: String?,
     onOpen: (String) -> Unit,
+    onMore: (String) -> Unit,
 ) {
     val favorites = shown.filter { it.favorite }
     val grouped = shown.filter { !it.favorite }.groupBy { it.group }
     val other = stringResource(R.string.instances_other)
     val labelled = favorites.isNotEmpty() || grouped.keys.any { it != null }
     if (favorites.isNotEmpty()) {
-        ListSection(label = stringResource(R.string.instances_favorites)) { favorites.forEach { InstanceRow(it, it.id == selected, onOpen) } }
+        ListSection(label = stringResource(R.string.instances_favorites)) { favorites.forEach { InstanceRow(it, it.id == selected, onOpen, onMore) } }
     }
     grouped.keys.sortedWith(compareBy(nullsLast()) { it?.lowercase() }).forEach { key ->
         ListSection(label = if (labelled) key ?: other else null) {
-            grouped.getValue(key).forEach { InstanceRow(it, it.id == selected, onOpen) }
+            grouped.getValue(key).forEach { InstanceRow(it, it.id == selected, onOpen, onMore) }
         }
     }
 }
 
+/** One instance: its badges wrap instead of clipping a long group name; More (or X) opens its quick actions. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InstanceRow(
     instance: Instance,
     selected: Boolean,
     onOpen: (String) -> Unit,
+    onMore: (String) -> Unit,
 ) {
+    val more = stringResource(R.string.instance_more)
     BlockRow(
         instance.name,
-        Modifier.testTag("instance.${instance.name}"),
-        subtitle = listOfNotNull(instance.loaderLabel, Fmt.ago(instance.lastPlayedAt)).joinToString(" · "),
+        Modifier.testTag("instance.${instance.name}").controllerActions(ControllerAction(Pad.X, more) { onMore(instance.id) }),
         selected = selected,
         big = true,
         onClick = { onOpen(instance.id) },
+        subtitleContent = {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Badge(instance.loaderLabel, tone = Tone.NeoForge)
+                instance.group?.let { Badge(it) }
+                Fmt.ago(instance.lastPlayedAt)?.let { CofreText(it, CofreTheme.type.caption, color = CofreTheme.colors.muted, maxLines = 1) }
+            }
+        },
         leading = { PixelIcon(if (instance.favorite) PixelGlyph.Ore else PixelGlyph.Grass, size = 28.dp) },
         trailing = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
                 if (instance.favorite) Badge("★", tone = Tone.Warn)
-                Chevron()
+                BlockButton(more, { onMore(instance.id) }, Modifier.testTag("instance.${instance.name}.more"), size = ButtonSize.Small)
             }
         },
     )

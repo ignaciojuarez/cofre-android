@@ -4,11 +4,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -40,7 +41,6 @@ import com.ignacio.cofre.design.ListSection
 import com.ignacio.cofre.design.PaneScroll
 import com.ignacio.cofre.design.PixelGlyph
 import com.ignacio.cofre.design.Segmented
-import com.ignacio.cofre.design.SelectButton
 import com.ignacio.cofre.design.Stat
 import com.ignacio.cofre.design.ToggleRow
 import com.ignacio.cofre.design.Tone
@@ -48,6 +48,7 @@ import com.ignacio.cofre.kit.instances.Instance
 import com.ignacio.cofre.kit.options.JavaHeap
 import com.ignacio.cofre.ui.common.Fmt
 import com.ignacio.cofre.ui.common.Note
+import com.ignacio.cofre.ui.common.PickerRow
 import com.ignacio.cofre.ui.common.SceneHeader
 import com.ignacio.cofre.ui.common.seed
 import com.ignacio.cofre.ui.settings.maxHeap
@@ -56,6 +57,7 @@ import com.ignacio.cofre.ui.worlds.WorldsList
 private enum class DetailTab(val title: Int) { Overview(R.string.instance_overview), Worlds(R.string.instance_worlds), Settings(R.string.instance_settings) }
 
 /** One instance: overview and actions, its worlds, and its settings. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InstanceDetail(
     graph: AppGraph,
@@ -63,13 +65,16 @@ fun InstanceDetail(
     modifier: Modifier = Modifier,
 ) {
     var tab by rememberSaveable(instance.id) { mutableStateOf(DetailTab.Overview) }
+    var actions by rememberSaveable(instance.id) { mutableStateOf(false) }
     Column(modifier.fillMaxSize()) {
         ColumnHeader(instance.name) {
+            BlockButton(stringResource(R.string.instance_more), { actions = true }, Modifier.testTag("instance.more"), size = ButtonSize.Small)
             BlockButton(stringResource(R.string.play), { graph.launcher.play(instance) }, Modifier.testTag("instance.play"), role = ButtonRole.Primary, size = ButtonSize.Small, icon = PixelGlyph.Play)
         }
         PaneScroll {
             SceneHeader(instance.seed, 130.dp) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Wraps, so a long group name never pushes a badge off the banner.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Badge("NeoForge ${instance.loaderVersion ?: instance.gameVersion}", tone = Tone.NeoForge)
                     Badge("Vulkan", tone = Tone.Success)
                     instance.group?.let { Badge(it) }
@@ -83,6 +88,7 @@ fun InstanceDetail(
             }
         }
     }
+    InstanceActionsHost(graph, instance.id.takeIf { actions }, onClose = { actions = false })
 }
 
 @Composable
@@ -127,7 +133,7 @@ private fun Overview(graph: AppGraph, instance: Instance) {
 @Composable
 private fun InstanceSettings(graph: AppGraph, instance: Instance) {
     val library = graph.library
-    LaunchedEffect(Unit) { library.loadNeoForgeVersions() }
+    var pickingBuild by rememberSaveable(instance.id) { mutableStateOf(false) }
     val name = rememberTextFieldState(instance.name)
     val group = rememberTextFieldState(instance.group.orEmpty())
     val notes = rememberTextFieldState(instance.notes)
@@ -187,13 +193,19 @@ private fun InstanceSettings(graph: AppGraph, instance: Instance) {
             jvm.edit { replace(0, length, instance.lastGoodJVMArguments) }
         }, Modifier.weight(1f), enabled = canRollback)
     }
+    val build = instance.loaderVersion ?: Library.handheld.loaderVersion
     ListSection(label = stringResource(R.string.instance_loader)) {
-        SelectButton(
-            stringResource(R.string.instance_neoforge),
-            instance.loaderVersion ?: Library.handheld.loaderVersion,
-            { library.loaderVersion(instance.id, it) },
-            library.neoForgeVersions.map { it to it },
-        )
+        PickerRow(stringResource(R.string.instance_neoforge), buildLabel(build), { pickingBuild = true }, Modifier.testTag("instance.build"), glyph = PixelGlyph.NeoForge)
         Note(stringResource(R.string.instance_loader_note))
+    }
+    if (pickingBuild) {
+        NeoForgeVersionPicker(
+            library,
+            selected = build,
+            onSelect = { if (it != build) library.loaderVersion(instance.id, it) },
+            onDismiss = { pickingBuild = false },
+            current = instance.loaderVersion,
+            headerNote = stringResource(R.string.build_next_play_note),
+        )
     }
 }

@@ -95,15 +95,37 @@ class LogsModel(private val graph: AppGraph) {
         shown = key
     }
 
-    fun share() = graph.work({}) {
-        val file = graph.onIo {
-            ReportBundle(store(), ReportContext(appVersion = BuildConfig.VERSION_NAME, device = android.os.Build.MODEL, android = android.os.Build.VERSION.RELEASE))
-                .make(graph.scratch("cofre-logs.zip"))
+    /** What "Share redacted report" would send, shown first (iOS's report preview). */
+    data class ReportPreview(val context: ReportContext, val logLines: Int, val crashReports: Int, val sample: List<String>)
+
+    var preview by mutableStateOf<ReportPreview?>(null)
+        private set
+
+    private fun context() = ReportContext(appVersion = BuildConfig.VERSION_NAME, device = android.os.Build.MODEL, android = android.os.Build.VERSION.RELEASE)
+
+    /** Reads the logs the report bundles and redacts them the same way, with names learned from every file. */
+    fun openPreview() = graph.work({}) {
+        preview = graph.onIo {
+            val store = store()
+            val logs = LogFile.entries.flatMap(store::read).map { it.text }
+            val crashes = store.crashReports().take(50).map { runCatching { it.readText() }.getOrDefault("") }
+            val names = ReportBundle.playerNames((logs + crashes).joinToString("\n"))
+            ReportPreview(context(), logs.size, crashes.size, logs.takeLast(PREVIEW_LINES).map { ReportBundle.redact(it, names) })
         }
+    }
+
+    fun closePreview() {
+        preview = null
+    }
+
+    fun share() = graph.work({}) {
+        preview = null
+        val file = graph.onIo { ReportBundle(store(), context()).make(graph.scratch("cofre-logs.zip")) }
         graph.share(file, "application/zip")
     }
 
     private companion object {
         const val MAX_LINES = 2000
+        const val PREVIEW_LINES = 30
     }
 }

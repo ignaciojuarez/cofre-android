@@ -806,6 +806,7 @@ public class GLFW {
                 n = nPollEvents(EVENTS, EVENT_CAPACITY);
                 for (int i = 0; i < n; i++) dispatch(i * EVENT_SIZE);
             } while (n == EVENT_CAPACITY);
+            pollJoystick();
             if (imeStatusCb != null) imeStatusCb.invoke(currentWindow);
         } finally {
             pumping = false;
@@ -1056,32 +1057,86 @@ public class GLFW {
         clipboard = new String(bytes, StandardCharsets.UTF_8);
     }
 
-    // ---- Joysticks: the activity maps the controller to keys and mouse, so GLFW sees none ---
+    // ---- Joystick 0: the activity's current Android gamepad (cofre.c, gamepad) ---------------
+    // Vanilla Minecraft never reads joysticks, so a read of the controls (gamepad state, axes, buttons) means a
+    // controller mod owns the pad: it is claimed, and GameActivity's own button-to-key mapping steps aside until the
+    // pad disconnects. Presence, name and hats don't claim (a mod's settings screen may only list pads).
+
+    // Layout of cofre.c's gamepad struct.
+    static final int PAD_CONNECTED = 0, PAD_GENERATION = 4, PAD_BUTTONS = 8, PAD_AXES = 24, PAD_HAT = 48, PAD_NAME = 52,
+        PAD_SIZE = 180, PAD_BUTTON_COUNT = GLFW_GAMEPAD_BUTTON_LAST + 1, PAD_AXIS_COUNT = GLFW_GAMEPAD_AXIS_LAST + 1;
+    /** SDL's GUID for an Xbox pad: mods then show Xbox glyphs and need no custom mapping. */
+    static final String PAD_GUID = "030000005e040000130b000000000000";
+    /** The pad as last copied from libcofre (without it, in tests, whatever was written here). */
+    static final ByteBuffer PAD = ByteBuffer.allocateDirect(PAD_SIZE).order(ByteOrder.nativeOrder());
+    private static final ByteBuffer JOY_BUTTONS = ByteBuffer.allocateDirect(PAD_BUTTON_COUNT);
+    private static final FloatBuffer JOY_AXES = ByteBuffer.allocateDirect(4 * PAD_AXIS_COUNT).order(ByteOrder.nativeOrder()).asFloatBuffer();
+    private static final ByteBuffer JOY_HATS = ByteBuffer.allocateDirect(1);
+    /** The pad connection (generation) a controller mod has read; 0: none. */
+    private static int claimedGeneration;
+    private static boolean padWasConnected;
+
+    private static native boolean nGamepad(ByteBuffer out, boolean claim);
+
+    /** Copies joystick 0 into {@link #PAD}; claim: the caller reads the controls itself. Returns whether it's connected. */
+    private static synchronized boolean readPad(int jid, boolean claim) {
+        if (jid != GLFW_JOYSTICK_1) return false;
+        boolean connected = nativeLoaded ? nGamepad(PAD, claim) : PAD.getInt(PAD_CONNECTED) != 0;
+        if (connected && claim) claimedGeneration = PAD.getInt(PAD_GENERATION);
+        return connected;
+    }
+
+    /** A controller mod has read the connected pad. */
+    static synchronized boolean gamepadClaimed() {
+        return PAD.getInt(PAD_CONNECTED) != 0 && claimedGeneration == PAD.getInt(PAD_GENERATION);
+    }
+
+    /** From glfwPollEvents: tells the joystick callback when the pad comes or goes. */
+    private static void pollJoystick() {
+        boolean connected = readPad(GLFW_JOYSTICK_1, false);
+        if (connected == padWasConnected) return;
+        padWasConnected = connected;
+        if (joystickCb != null) joystickCb.invoke(GLFW_JOYSTICK_1, connected ? GLFW_CONNECTED : GLFW_DISCONNECTED);
+    }
+
+    private static String padName() {
+        int end = PAD_NAME;
+        while (end < PAD_SIZE && PAD.get(end) != 0) end++;
+        byte[] bytes = new byte[end - PAD_NAME];
+        PAD.get(PAD_NAME, bytes);
+        return bytes.length == 0 ? "Gamepad" : new String(bytes, StandardCharsets.UTF_8);
+    }
 
     public static boolean glfwJoystickPresent(int jid) {
-        return false;
+        return readPad(jid, false);
     }
     public static FloatBuffer glfwGetJoystickAxes(int jid) {
-        return null;
+        if (!readPad(jid, true)) return null;
+        for (int i = 0; i < PAD_AXIS_COUNT; i++) JOY_AXES.put(i, PAD.getFloat(PAD_AXES + 4 * i));
+        return JOY_AXES.clear();
     }
+    /** The gamepad buttons, in GLFW's gamepad order (its d-pad entries are the hat's buttons). */
     public static ByteBuffer glfwGetJoystickButtons(int jid) {
-        return null;
+        if (!readPad(jid, true)) return null;
+        for (int i = 0; i < PAD_BUTTON_COUNT; i++) JOY_BUTTONS.put(i, PAD.get(PAD_BUTTONS + i));
+        return JOY_BUTTONS.clear();
     }
     public static ByteBuffer glfwGetJoystickHats(int jid) {
-        return null;
+        if (!readPad(jid, false)) return null;
+        return JOY_HATS.put(0, (byte) PAD.getInt(PAD_HAT)).clear();
     }
     public static String glfwGetJoystickName(int jid) {
-        return null;
+        return readPad(jid, false) ? padName() : null;
     }
     public static String glfwGetJoystickGUID(int jid) {
-        return null;
+        return readPad(jid, false) ? PAD_GUID : null;
     }
     public static void glfwSetJoystickUserPointer(int jid, long pointer) {}
     public static long glfwGetJoystickUserPointer(int jid) {
         return 0L;
     }
     public static boolean glfwJoystickIsGamepad(int jid) {
-        return false;
+        return readPad(jid, false);
     }
     public static GLFWJoystickCallback glfwSetJoystickCallback(GLFWJoystickCallbackI cb) {
         Object prev = joystickCb;
@@ -1092,9 +1147,16 @@ public class GLFW {
         return true;
     }
     public static String glfwGetGamepadName(int jid) {
-        return null;
+        return glfwGetJoystickName(jid);
     }
     public static boolean glfwGetGamepadState(int jid, GLFWGamepadState state) {
-        return false;
+        return gamepadState(jid, state.buttons(), state.axes());
+    }
+    /** glfwGetGamepadState into plain buffers (GLFWGamepadState's accessors need LWJGL's natives, which tests lack). */
+    static boolean gamepadState(int jid, ByteBuffer buttons, FloatBuffer axes) {
+        if (!readPad(jid, true)) return false;
+        for (int i = 0; i < PAD_BUTTON_COUNT; i++) buttons.put(i, PAD.get(PAD_BUTTONS + i));
+        for (int i = 0; i < PAD_AXIS_COUNT; i++) axes.put(i, PAD.getFloat(PAD_AXES + 4 * i));
+        return true;
     }
 }

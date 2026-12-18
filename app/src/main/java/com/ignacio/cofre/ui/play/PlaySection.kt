@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,7 +58,10 @@ import com.ignacio.cofre.design.PixelGlyph
 import com.ignacio.cofre.design.PixelIcon
 import com.ignacio.cofre.design.PixelScene
 import com.ignacio.cofre.design.RemoteImage
-import com.ignacio.cofre.design.SelectButton
+import com.ignacio.cofre.design.BlockSheet
+import com.ignacio.cofre.design.PickerOption
+import com.ignacio.cofre.design.SearchablePickerSheet
+import com.ignacio.cofre.design.SheetHeader
 import com.ignacio.cofre.design.Spinner
 import com.ignacio.cofre.design.Tone
 import com.ignacio.cofre.design.controllerActions
@@ -68,6 +74,8 @@ import com.ignacio.cofre.ui.common.WorldIcon
 import com.ignacio.cofre.ui.common.loaderLabel
 import com.ignacio.cofre.ui.common.seed
 import com.ignacio.cofre.ui.downloads.DownloadsStrip
+import com.ignacio.cofre.ui.worlds.WorldsList
+import com.ignacio.cofre.launch.Launcher
 import java.io.File
 
 /**
@@ -150,7 +158,7 @@ private fun Home(graph: AppGraph, active: Instance) {
         }
         // Always two columns (landscape only): Play stays above the fold down to about 360 dp tall, the tiles scroll.
         Row(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(0.44f).fillMaxHeight()) { PaneScroll { Left(graph, model, hero) } }
+            Box(Modifier.weight(0.44f).fillMaxHeight()) { PaneScroll { Left(graph, model, hero, onOpen = { open = it }) } }
             Box(Modifier.weight(0.56f).fillMaxHeight().padding(start = 4.dp, end = 20.dp, top = 6.dp, bottom = 12.dp)) {
                 // Three rows that fill the column, or scroll when that would make tiles too short.
                 val rows = ((height - 36.dp) / 3).coerceAtLeast(TILE_MIN)
@@ -170,9 +178,11 @@ private fun Home(graph: AppGraph, active: Instance) {
 private val TILE_MIN = 118.dp
 
 @Composable
-private fun ColumnScope.Left(graph: AppGraph, model: HomeModel, heroHeight: Dp) {
+private fun ColumnScope.Left(graph: AppGraph, model: HomeModel, heroHeight: Dp, onOpen: (HomeTile) -> Unit) {
     val active = model.instance
     val library = graph.library
+    var switching by rememberSaveable { mutableStateOf(false) }
+    var worlds by rememberSaveable(active.id) { mutableStateOf(false) }
     DownloadsStrip(graph.downloadsModel, onOpen = { graph.nav.downloads = true })
     (model.error ?: library.error)?.let { Banner(it, PixelGlyph.Cross, tone = Tone.Danger) }
     if (model.running) Banner(stringResource(R.string.home_running), PixelGlyph.Play, Modifier.testTag("play.running"), tone = Tone.Accent)
@@ -183,9 +193,38 @@ private fun ColumnScope.Left(graph: AppGraph, model: HomeModel, heroHeight: Dp) 
         } else {
             BlockButton(stringResource(R.string.play), { model.play() }, Modifier.weight(1f).testTag("play.play"), role = ButtonRole.Primary, size = ButtonSize.Large, icon = PixelGlyph.Play)
         }
-        SelectButton(stringResource(R.string.play_instance), active.id, library::select, library.instances.map { it.id to it.name }, Modifier.weight(1f))
+        BlockButton(
+            active.name,
+            { switching = true },
+            Modifier.weight(1f).testTag("play.switch"),
+            size = ButtonSize.Large,
+            icon = PixelGlyph.Grass,
+            enabled = library.instances.size > 1,
+        )
     }
     if (model.running) Note(stringResource(R.string.home_running_note))
+    ReadyCallout(graph, model, onOpen)
+    model.updates?.updates?.takeIf { it.isNotEmpty() && model.folder?.folder != null }?.let { updates ->
+        BlockRow(
+            pluralStringResource(R.plurals.home_updates, updates.size, updates.size),
+            Modifier.testTag("play.updates"),
+            subtitle = model.folder?.folder?.name,
+            onClick = { onOpen(HomeTile.Folder) },
+            leading = { PixelIcon(PixelGlyph.Ore, size = 18.dp) },
+            trailing = { CofreText(stringResource(R.string.play_review), CofreTheme.type.label, color = CofreTheme.colors.accent) },
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        BlockButton(stringResource(R.string.instance_worlds), { worlds = true }, Modifier.weight(1f).testTag("play.worlds"), icon = PixelGlyph.Grass)
+        BlockButton(stringResource(R.string.servers_title), { onOpen(HomeTile.Server) }, Modifier.weight(1f).testTag("play.servers"), icon = PixelGlyph.Cmd)
+    }
+    if (switching) InstanceSwitcher(graph, active, onDismiss = { switching = false })
+    if (worlds) {
+        BlockSheet({ worlds = false }, Modifier.testTag("play.worldsSheet"), scrollable = true) {
+            SheetHeader(stringResource(R.string.instance_worlds), { worlds = false })
+            WorldsList(graph, active, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        }
+    }
     // Each row is one focus target: A plays straight into that world or server.
     model.lastWorld?.let { world ->
         BlockRow(
@@ -212,6 +251,50 @@ private fun ColumnScope.Left(graph: AppGraph, model: HomeModel, heroHeight: Dp) 
     }
 }
 
+/** Sign in, or why this device won't launch, right under Play: one tap to the fix. */
+@Composable
+private fun ReadyCallout(graph: AppGraph, model: HomeModel, onOpen: (HomeTile) -> Unit) {
+    val check = model.ready ?: return
+    when {
+        check.account != Launcher.AccountState.Ready -> Banner(stringResource(R.string.play_sign_in), PixelGlyph.Head, Modifier.testTag("play.signInCallout"), tone = Tone.Warn) {
+            BlockButton(stringResource(R.string.play_sign_in_short), { graph.nav.openSettings(SettingsPane.Accounts) }, Modifier.testTag("play.signIn"), role = ButtonRole.Primary, size = ButtonSize.Small)
+        }
+        check.blockers > 0 || check.modProblems -> Banner(
+            stringResource(if (check.blockers > 0) R.string.home_cant_launch else R.string.play_check_mods),
+            PixelGlyph.Shield,
+            Modifier.testTag("play.readyCallout"),
+            tone = if (check.blockers > 0) Tone.Danger else Tone.Warn,
+        ) {
+            BlockButton(stringResource(R.string.play_see_why), { onOpen(HomeTile.Ready) }, size = ButtonSize.Small)
+        }
+    }
+}
+
+/** Play's instance picker: search, favourites marked, the active one selected. */
+@Composable
+private fun InstanceSwitcher(graph: AppGraph, active: Instance, onDismiss: () -> Unit) {
+    val library = graph.library
+    val favorite = stringResource(R.string.play_favorite)
+    SearchablePickerSheet(
+        stringResource(R.string.play_switch_title),
+        library.instances.sortedWith(compareByDescending<Instance> { it.favorite }.thenByDescending { it.lastPlayedAt ?: 0 }).map { instance ->
+            PickerOption(
+                instance.id,
+                instance.name,
+                listOfNotNull(instance.loaderLabel, instance.group, Fmt.ago(instance.lastPlayedAt)).joinToString(" · "),
+                badge = favorite.takeIf { instance.favorite },
+            )
+        },
+        active.id,
+        onSelect = { library.select(it.id); onDismiss() },
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("play.switcher"),
+        searchPlaceholder = stringResource(R.string.search),
+        showSearch = library.instances.size > 5,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Hero(graph: AppGraph, model: HomeModel, height: Dp) {
     val active = model.instance
@@ -226,7 +309,8 @@ private fun Hero(graph: AppGraph, model: HomeModel, height: Dp) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))))
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             CofreText(active.name, CofreTheme.type.display, maxLines = 2)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Wraps, so a long folder name never clips the other badges.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Badge(active.loaderLabel, tone = Tone.NeoForge)
                 Badge("Vulkan", tone = if (graph.vulkan.suitable) Tone.Success else Tone.Danger)
                 model.folder?.folder?.let { Badge(it.name, tone = Tone.Accent) }

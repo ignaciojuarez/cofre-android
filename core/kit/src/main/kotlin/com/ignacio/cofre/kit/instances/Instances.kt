@@ -6,6 +6,7 @@ import com.ignacio.cofre.kit.common.Target
 import com.ignacio.cofre.kit.common.FileOps
 import com.ignacio.cofre.kit.common.Zip
 import com.ignacio.cofre.kit.modfolders.ModFolderStore
+import com.ignacio.cofre.kit.versions.NeoForgeVersion
 import kotlinx.serialization.Serializable
 import java.io.File
 import java.nio.file.Files
@@ -83,6 +84,7 @@ class InstanceStore(val root: File) {
     fun create(name: String, gameVersion: String = Target.GAME_VERSION, loader: Loader = Target.LOADER, loaderVersion: String? = null): Instance {
         require(name.isNotBlank())
         require(list().none { it.name == name }) { "An instance with that name already exists" }
+        requireBuild(gameVersion, loader, loaderVersion)
         val instance = Instance(newID(name), name, gameVersion = gameVersion, loader = loader, loaderVersion = loaderVersion)
         save(instance)
         return instance
@@ -103,7 +105,7 @@ class InstanceStore(val root: File) {
     fun favorite(id: String, value: Boolean): Instance = save(get(id).copy(favorite = value))
     fun group(id: String, value: String?): Instance = save(get(id).copy(group = value))
     fun notes(id: String, value: String): Instance = save(get(id).copy(notes = value))
-    fun loaderVersion(id: String, value: String): Instance = save(get(id).copy(loaderVersion = value))
+    fun loaderVersion(id: String, value: String): Instance = get(id).let { requireBuild(it.gameVersion, it.loader, value); save(it.copy(loaderVersion = value)) }
     fun groups(): List<String> = list().mapNotNull { it.group }.distinct().sorted()
     fun markPlayed(id: String, at: Instant = Instant.now()): Instance = save(get(id).copy(lastPlayedAt = at.toEpochMilli()))
     fun lastPlayed(): Instance? = list().filter { it.lastPlayedAt != null }.maxByOrNull { it.lastPlayedAt!! }
@@ -212,6 +214,11 @@ class InstanceStore(val root: File) {
 
     private fun folder(id: String): File { require('/' !in id && !id.startsWith('.')); return FileOps.child(root, id) }
     private fun trashFolder(token: TrashToken): File { require(token.folder.matches(Regex("[a-f0-9-]{36}"))); return FileOps.child(root, ".cofre-trash/instances/${token.folder}") }
+    /** A NeoForge 26.2 instance only takes a real 26.2 build: it ends up in the installer's URL. */
+    private fun requireBuild(gameVersion: String, loader: Loader, build: String?) {
+        if (build == null || gameVersion != Target.GAME_VERSION || loader != Target.LOADER) return
+        require(runCatching { NeoForgeVersion(build) }.isSuccess) { "Not a NeoForge ${Target.GAME_VERSION} build: $build" }
+    }
     private fun read(dir: File): Instance {
         FileOps.child(root, dir.relativeTo(root).invariantSeparatorsPath)
         val instance = decode(FileOps.child(dir, "cofre.json"))

@@ -216,12 +216,15 @@ class LaunchTest {
     }
 
     @Test fun androidsExitReasonExplainsAKillWithNoExitRecord() {
-        assertEquals(ExitReason.Quit, GameLaunch.killedAs(ApplicationExitInfo.REASON_USER_REQUESTED))
+        assertEquals(ExitReason.ClosedFromRecents, GameLaunch.killedAs(ApplicationExitInfo.REASON_USER_REQUESTED))
         assertEquals(ExitReason.Memory, GameLaunch.killedAs(ApplicationExitInfo.REASON_LOW_MEMORY))
         assertEquals(ExitReason.Updated, GameLaunch.killedAs(ApplicationExitInfo.REASON_PACKAGE_UPDATED))
         // A native crash leaves an hs_err file: the log-based diagnosis knows more.
         assertEquals(null, GameLaunch.killedAs(ApplicationExitInfo.REASON_CRASH_NATIVE))
-        assertEquals(ExitReason.Quit, GameExitReport.diagnose(-9, log = "[Render thread/INFO]: Loaded 4 shaders", killedAs = ExitReason.Quit).reason)
+        assertEquals(
+            ExitReason.ClosedFromRecents,
+            GameExitReport.diagnose(-9, log = "[Render thread/INFO]: Loaded 4 shaders", killedAs = ExitReason.ClosedFromRecents).reason,
+        )
     }
 
     @Test fun newInstancesGetTheNeoForgeBuildTheInstallerPins() {

@@ -18,6 +18,7 @@ import com.ignacio.cofre.kit.modfolders.ModFolderMigration
 import com.ignacio.cofre.kit.options.CofrePreset
 import com.ignacio.cofre.kit.options.PresetCatalog
 import com.ignacio.cofre.kit.options.Storage
+import com.ignacio.cofre.kit.versions.NeoForgeVersion
 import com.ignacio.cofre.kit.versions.Versions
 import com.ignacio.cofre.moveToDocument
 import com.ignacio.cofre.onIo
@@ -43,8 +44,15 @@ class Library(private val graph: AppGraph) {
         private set
     var busy by mutableStateOf(false)
         private set
+    /** NeoForge 26.2 builds, newest first; always holds the handheld pin, so pickers work offline. */
     var neoForgeVersions by mutableStateOf(listOf(handheld.loaderVersion))
         private set
+    var loaderBuildsLoading by mutableStateOf(false)
+        private set
+    /** Why the last build list fetch failed; the pickers show it with Retry. */
+    var loaderBuildsError by mutableStateOf<String?>(null)
+        private set
+    private var loaderBuildsLoaded = false
 
     /** [folder]: the mod folder deleted with it, restored with it. */
     data class Undo(val name: String, val token: InstanceStore.TrashToken, val folder: ModFolderStore.TrashToken? = null)
@@ -255,10 +263,20 @@ class Library(private val graph: AppGraph) {
         Stats(mods, Storage.bytes(dir))
     }
 
-    /** NeoForge 26.2 builds from maven.neoforged.net; the handheld preset's pin until that answers. */
-    fun loadNeoForgeVersions() = graph.work({}) {
-        val versions = withContext(graph.io) { Versions().neoForgeVersions() }.map { it.version }
-        if (versions.isNotEmpty()) neoForgeVersions = versions
+    /**
+     * NeoForge 26.2 builds from maven.neoforged.net, fetched once and shared by every picker; [retry] fetches again.
+     * The handheld preset's pin stays in the list whatever the server says.
+     */
+    fun loadNeoForgeVersions(retry: Boolean = false) {
+        if (loaderBuildsLoading || (loaderBuildsLoaded && !retry)) return
+        loaderBuildsLoading = true
+        loaderBuildsError = null
+        graph.work({ loaderBuildsError = it; loaderBuildsLoading = false }) {
+            val versions = withContext(graph.io) { Versions().neoForgeVersions() }.map { it.version }
+            neoForgeVersions = NeoForgeVersion.merged(versions, handheld.loaderVersion)
+            loaderBuildsLoaded = true
+            loaderBuildsLoading = false
+        }
     }
 
     fun clearError() {

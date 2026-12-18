@@ -37,4 +37,60 @@
     <string name="delete_also_folder">Also delete %1$s</string>
     <string name="delete_also_folder_note">It goes to Recently deleted in Mod folders for 30 days.</string>
     <string name="delete_confirm">Delete</string>
+    <!-- New instance chooser. -->
+    <string name="new_handheld_name">Handheld</string>
+    <string name="new_handheld_title">Handheld 26.2</string>
+    <string name="new_handheld_create">Create</string>
+    <string name="new_target_line">Minecraft 26.2 · NeoForge · Vulkan</string>
+    <string name="new_custom">Custom</string>
+    <string name="new_custom_note">Start clean on Minecraft 26.2 with NeoForge and pick your own folder or NeoForge build</string>
+    <string name="new_custom_title">Custom instance</string>
+    <string name="new_custom_folder_note">A new folder starts empty. Add mods later from Mods.</string>
+    <string name="instance_more">More</string>
+    <!-- NeoForge build picker. -->
+    <string name="build_picker_title">NeoForge build</string>
+    <string name="build_search">Search builds</string>
+    <string name="build_none">No builds match</string>
+    <string name="build_show_betas">Show betas</string>
+    <string name="build_recommended">Recommended</string>
+    <string name="build_recommended_value">Recommended (%1$s)</string>
+    <string name="build_latest">Latest</string>
+    <string name="build_current">Current</string>
+    <string name="build_all">All builds</string>
+    <string name="build_beta">Beta</string>
+    <string name="build_pin_note">Tested with Cofre’s handheld setup</string>
+    <string name="build_latest_note">Newest stable build</string>
+    <string name="build_current_note">This instance’s build</string>
+    <string name="build_next_play_note">Cofre installs a changed build the next time you play. Worlds and mods stay.</string>
+    <!-- Home: a run closed from Recents is not a verified quit. -->
+    <string name="home_ended_recents">closed from Recents</string>
+    <string name="home_closed">Closed</string>
+    <string name="home_not_saved">May not be saved</string>
+    <!-- Play. -->
+    <string name="play_switch_title">Switch instance</string>
+    <string name="play_favorite">Favourite</string>
+    <string name="play_review">Review</string>
+    <string name="play_sign_in_short">Sign in</string>
+    <string name="play_check_mods">Some mods need a look</string>
+    <string name="play_see_why">See why</string>
+    <string name="folders_any_build_recommended">Any %1$s build (recommended %2$s)</string>
+    <!-- Settings: CurseForge key feedback and the support report preview. -->
+    <string name="curseforge_saved_now">Key saved. Mods searches CurseForge too.</string>
+    <string name="curseforge_cleared">Key cleared. Mods searches Modrinth only.</string>
+    <string name="report_preview_title">Before you share</string>
+    <string name="report_preview_about">App and device</string>
+    <string name="report_preview_device">Device</string>
+    <string name="report_preview_files">Files in the zip</string>
+    <plurals name="report_preview_lines">
+        <item quantity="one">%1$d line</item>
+        <item quantity="other">%1$d lines</item>
+    </plurals>
+    <plurals name="report_preview_count">
+        <item quantity="one">%1$d report</item>
+        <item quantity="other">%1$d reports</item>
+    </plurals>
+    <string name="report_preview_json">Versions and a crash signature</string>
+    <string name="report_preview_redacted">Player names, paths, addresses, emails and tokens become &lt;redacted&gt;.</string>
+    <string name="report_preview_sample">Last lines, as they’ll be shared</string>
+    <string name="report_share">Share</string>
 </resources>

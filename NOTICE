@@ -1,6 +1,9 @@
 Cofre for Android
 Copyright (C) 2026 Ignacio Juarez. Licensed under the GNU General Public License v3.0 (see LICENSE).
 
+Cofre Touch (tools/cofre-touch, bundled in assets/runtime/cofre-touch.jar), GPL-3.0:
+  Ported from Cofre for iOS (https://github.com/ignaciojuarez/cofre), Copyright (C) 2026 Ignacio Juarez.
+
 This product includes or adapts work from the projects below. Full license texts for everything
 bundled with the app, the native libraries and the Java runtime are in Settings > Licenses > "Show
 every license text" (from the APK's assets/legal; the Java runtime's own copy is also in its legal/

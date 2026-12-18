@@ -27,14 +27,28 @@ import kotlinx.serialization.Serializable
     fun fits(game: String = Target.GAME_VERSION, loader: Loader = Target.LOADER, kind: ContentKind = ContentKind.Mods): Boolean =
         game in gameVersions && (kind != ContentKind.Mods || loaders.isEmpty() || loader in loaders || loader == Loader.Quilt && Loader.Fabric in loaders)
     companion object {
-        fun from(version: Modrinth.Version, title: String = version.name): ModCandidate {
-            val file = version.primaryFile
+        /**
+         * [kind] picks the file: a data pack version often ships the pack (.zip) beside a mod build (.jar) of it, and
+         * only the .zip goes into a world. Mods take the .jar.
+         */
+        fun from(version: Modrinth.Version, title: String = version.name, kind: ContentKind = ContentKind.Mods): ModCandidate {
+            val wanted = version.files.filter { fileFits(it.filename, kind) }
+            val file = wanted.firstOrNull { it.primary } ?: wanted.firstOrNull() ?: version.primaryFile
             return ModCandidate(version.projectId, version.id, title, version.versionNumber, version.gameVersions, version.loaders.map(Loader::from).filter { it != Loader.Unknown }, VersionChannel.from(version.versionType),
                 version.dependencies.mapNotNull { dependency ->
                     val relation = when (dependency.dependencyType) { "required" -> Relation.Required; "optional" -> Relation.Optional; "incompatible" -> Relation.Incompatible; else -> return@mapNotNull null }
                     Dependency(dependency.projectId, dependency.versionId, relation)
                 }, file?.filename, file?.url, file?.size, file?.hashes?.get("sha1"), file?.hashes?.get("sha512"), file?.url != null,
                 publishedAt = version.datePublished)
+        }
+        /** Mods are jars; resource, shader and data packs are zips (or a folder Cofre never downloads). Unknown names pass. */
+        fun fileFits(filename: String?, kind: ContentKind): Boolean {
+            val name = filename?.lowercase() ?: return true
+            return when (kind) {
+                ContentKind.Mods -> name.endsWith(".jar")
+                ContentKind.ResourcePacks, ContentKind.Shaders, ContentKind.DataPacks -> name.endsWith(".zip")
+                ContentKind.Modpacks -> name.endsWith(".mrpack") || name.endsWith(".zip")
+            }
         }
         fun from(file: CurseForge.File, mod: CurseForge.Mod): ModCandidate = ModCandidate("${mod.id}", "${file.id}", mod.name, file.displayName,
             file.gameVersions.filter { it.firstOrNull()?.isDigit() == true }, file.gameVersions.map(Loader::from).filter { it != Loader.Unknown },
@@ -83,7 +97,7 @@ class ModResolver(
     private val versions: suspend (String) -> List<ModCandidate>,
 ) {
     fun pick(all: List<ModCandidate>, pinned: String? = null): ModCandidate? {
-        var fits = all.filter { it.fits(game, loader, kind) }
+        var fits = all.filter { it.fits(game, loader, kind) && ModCandidate.fileFits(it.filename, kind) }
         val named = fits.filter { it.loaders.isNotEmpty() }
         if (kind == ContentKind.Mods && named.isNotEmpty()) fits = named
         return fits.firstOrNull { it.versionId == pinned } ?: fits.minByOrNull { it.channel.ordinal }
@@ -93,7 +107,12 @@ class ModResolver(
         val catalog = mutableMapOf<String, List<ModCandidate>>()
         suspend fun options(id: String): List<ModCandidate> = catalog.getOrPutSuspend(id) { versions(id) }
         val rootOptions = options(projectId)
-        val root = pick(rootOptions, versionId) ?: return ModInstallPlan(null, blocked = missing(projectId, rootOptions))
+        // A version the user picked is installed as picked, or the plan says why it can't be; never another build.
+        val root = if (versionId != null) {
+            val chosen = exact(projectId, versionId, rootOptions)
+            unfit(projectId, chosen)?.let { return ModInstallPlan(null, blocked = it) }
+            requireNotNull(chosen)
+        } else pick(rootOptions) ?: return ModInstallPlan(null, blocked = missing(projectId, rootOptions))
         var plan = ModInstallPlan(root)
         if (!root.downloadable) return plan.copy(blocked = PlanBlock.DownloadDisabled(projectId, root.websiteUrl))
         if (kind != ContentKind.Mods) return plan
@@ -157,6 +176,21 @@ class ModResolver(
         plan = plan.copy(required = chosen.values.drop(1), optional = optional.values.filter { it.projectId !in chosen }, present = present.toList(), turnsOn = turnsOn.values.toList())
         return plan
     }
+    private suspend fun exact(projectId: String, versionId: String, options: List<ModCandidate>): ModCandidate? =
+        options.firstOrNull { it.versionId == versionId }
+            ?: try { versionById(versionId)?.takeIf { it.projectId == projectId } } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+
+    /** Why the picked build [chosen] can't go in, naming what it's for instead; null when it fits. */
+    private fun unfit(projectId: String, chosen: ModCandidate?): PlanBlock.MissingBuild? {
+        if (chosen == null) return PlanBlock.MissingBuild(projectId, "That version is no longer available")
+        val name = VersionLabel.clean(chosen.version.ifBlank { chosen.versionId })
+        return when {
+            game !in chosen.gameVersions -> PlanBlock.MissingBuild(projectId, "$name is for Minecraft ${chosen.gameVersions.take(3).joinToString().ifEmpty { "another version" }}, not $game. Pick a $game version")
+            !chosen.fits(game, loader, kind) -> PlanBlock.MissingBuild(projectId, "$name is for ${chosen.loaders.joinToString { it.displayName }}, not ${loader.displayName}. Pick a ${loader.displayName} version")
+            !ModCandidate.fileFits(chosen.filename, kind) -> PlanBlock.MissingBuild(projectId, "$name has no ${if (kind == ContentKind.Mods) ".jar" else ".zip"} file for this kind of content")
+            else -> null
+        }
+    }
     private fun missing(id: String, builds: List<ModCandidate>): PlanBlock.MissingBuild {
         val sameGame = builds.filter { game in it.gameVersions }
         val reason = if (sameGame.isEmpty()) "No ${loader.displayName} $game version yet" else "Only available for ${sameGame.flatMap { it.loaders }.distinct().joinToString { it.displayName }}"
@@ -173,11 +207,21 @@ class ModResolver(
 private suspend fun <K, V> MutableMap<K, V>.getOrPutSuspend(key: K, load: suspend () -> V): V = this[key] ?: load().also { this[key] = it }
 
 object ModUpdates {
-    /** The current version must be in the catalog, or carry a publication date; never guess an upgrade. */
-    fun candidate(current: ModCandidate, newestFirst: List<ModCandidate>): ModCandidate? {
+    /**
+     * The one channel policy for every update surface (Installed, Home, the mod page and [check]): a mod moves to an
+     * equally or more stable channel, and to beta (never alpha) only with [includeBeta].
+     */
+    fun allows(current: VersionChannel, next: VersionChannel, includeBeta: Boolean): Boolean =
+        current.allowsUpdate(next) || (includeBeta && next == VersionChannel.Beta)
+
+    /**
+     * The newest build after [current] on an allowed channel; a newer beta never hides an older but newer-than-current
+     * release. The current version must be in the catalog, or carry a publication date; never guess an upgrade.
+     */
+    fun candidate(current: ModCandidate, newestFirst: List<ModCandidate>, includeBeta: Boolean = false, game: String = Target.GAME_VERSION, loader: Loader = Target.LOADER): ModCandidate? {
         val currentIndex = newestFirst.indexOfFirst { it.versionId == current.versionId }
         val newer = if (currentIndex >= 0) newestFirst.take(currentIndex) else newestFirst.filter { candidate -> current.publishedAt != null && candidate.publishedAt != null && runCatching { java.time.Instant.parse(candidate.publishedAt).isAfter(java.time.Instant.parse(current.publishedAt)) }.getOrDefault(false) }
-        return newer.firstOrNull { it.projectId == current.projectId && it.fits() && it.downloadable && current.channel.allowsUpdate(it.channel) }
+        return newer.firstOrNull { it.projectId == current.projectId && it.fits(game, loader) && it.downloadable && allows(current.channel, it.channel, includeBeta) }
     }
 }
 

@@ -77,15 +77,22 @@ object KnownModsCatalog {
 data class CompatibilityIssue(val id: String, val name: String, val kind: ContentKind, val reason: String, val severity: String = "broken", val file: String? = null)
 
 object ContentCompatibility {
-    /** What the rules say; null when nothing is known or a rule vouches for this version. */
-    fun issue(id: String, name: String, kind: ContentKind, version: String? = null, gameVersion: String = Target.GAME_VERSION, renderer: String = "vulkan", loader: Loader = Target.LOADER): CompatibilityIssue? {
+    /**
+     * What the rules say; null when nothing is known or a rule vouches for this version. [fileName] is the jar's real
+     * file name (never the display name), for the file-name rules; [modIds] are every mod id the jar declares, each
+     * checked like [id]. A rule against any of them wins over another id's vouching.
+     */
+    fun issue(id: String, name: String, kind: ContentKind, version: String? = null, gameVersion: String = Target.GAME_VERSION, renderer: String = "vulkan", loader: Loader = Target.LOADER, fileName: String? = null, modIds: List<String> = emptyList()): CompatibilityIssue? {
         if (kind == ContentKind.Shaders && renderer.equals("vulkan", true)) return CompatibilityIssue(id, name, kind, "Shader packs need OpenGL, so they won't run on Vulkan.")
         if (kind != ContentKind.Mods) return null
-        val rule = KnownModsCatalog.match(id, name, name, gameVersion, renderer, loader, version)?.takeUnless { it.works } ?: return null
+        val rule = (listOf(id) + modIds).distinct()
+            .mapNotNull { each -> KnownModsCatalog.match(each, name, fileName, gameVersion, renderer, loader, version)?.takeUnless { it.works }?.let { it to it.specificity(each, name, fileName) } }
+            .maxByOrNull { it.second }?.first ?: return null
         return CompatibilityIssue(id, rule.name, kind, rule.renderedReason(renderer, gameVersion), rule.severity)
     }
-    /** A rule says this mod version works on Vulkan, so its jar isn't scanned. */
-    fun vouched(id: String, name: String, version: String?): Boolean = KnownModsCatalog.match(id, name, name, version = version)?.works == true
+    /** A rule says this mod version works on Vulkan, so its jar isn't scanned. Vouching needs an exact mod id. */
+    fun vouched(id: String, name: String, version: String?, modIds: List<String> = emptyList()): Boolean =
+        (listOf(id) + modIds).distinct().any { KnownModsCatalog.match(it, name, null, version = version)?.works == true }
     /** The graded scan finding for a mod no rule knows. */
     fun glIssue(id: String, name: String, risk: GlRisk, file: String? = null): CompatibilityIssue? = when (risk) {
         GlRisk.None -> null
@@ -99,11 +106,18 @@ object ContentCompatibility {
     fun playIssues(gameDirectory: File, scans: GlScanCache, contentDirectory: File = gameDirectory, neoForge: String? = neoForgeBuild(gameDirectory)): List<CompatibilityIssue> {
         val store = ContentStore(gameDirectory, contentDirectory)
         val mods = store.list(ContentKind.Mods).filter { it.enabled }
-        val issues = mods.mapNotNull { m -> issue(m.modID ?: m.id, m.name, ContentKind.Mods, m.version)?.copy(file = m.id) }.toMutableList()
+        // Every id each jar declares, not just the first (metadata reads are cached per file).
+        val ids = mods.associate { m -> m.id to store.file(m).takeIf { it.isFile && it.name.endsWith(".jar") }?.let { ModJarMetadata.read(it)?.modIds }.orEmpty() }
+        val issues = mods.mapNotNull { m -> issue(m.modID ?: m.id, m.name, ContentKind.Mods, m.version, fileName = m.file, modIds = ids[m.id].orEmpty())?.copy(file = m.id) }.toMutableList()
         loadIssues(mods, store, neoForge).filter { found -> issues.none { it.file == found.file } }.let(issues::addAll)
-        if (issues.none { it.name in setOf("Iris", "Oculus", "OptiFine") }) store.list(ContentKind.Shaders).firstOrNull { it.inUse }?.let { s -> issue(s.id, s.name, ContentKind.Shaders)?.copy(file = s.id)?.let(issues::add) }
+        // A shader pack only loads through a shader mod: without one on, a configured pack does nothing. With one that
+        // is already flagged, turning the mod off covers the pack too.
+        val shaderMods = mods.filter { m -> (ids[m.id].orEmpty() + listOfNotNull(m.modID)).any { it.lowercase() in SHADER_MODS } }
+        if (shaderMods.isNotEmpty() && shaderMods.none { m -> issues.any { it.file == m.id } }) {
+            store.list(ContentKind.Shaders).firstOrNull { it.inUse }?.let { s -> issue(s.id, s.name, ContentKind.Shaders)?.copy(file = s.id)?.let(issues::add) }
+        }
         for (m in mods) {
-            if (issues.any { it.file == m.id } || vouched(m.modID ?: m.id, m.name, m.version)) continue
+            if (issues.any { it.file == m.id } || vouched(m.modID ?: m.id, m.name, m.version, ids[m.id].orEmpty())) continue
             val jar = store.file(m)
             if (!jar.isFile || !jar.name.endsWith(".jar")) continue
             // A jar the scanner can't read isn't graded; if it breaks the game, the crash report names it.
@@ -112,13 +126,43 @@ object ContentCompatibility {
         }
         return issues
     }
-    /** Also turns off the enabled mods that need one going off, or the next check asks for it back. */
+    /**
+     * Also turns off the enabled mods that need one going off, or the next check asks for it back. An active shader
+     * pack is turned off in the instance's own shader settings, never by renaming the pack: the pack file may live in
+     * a mod folder other instances share.
+     */
     fun turnOff(issues: List<CompatibilityIssue>, gameDirectory: File, contentDirectory: File = gameDirectory) {
         val store = ContentStore(gameDirectory, contentDirectory)
         val mods = issues.filter { it.kind == ContentKind.Mods }.mapNotNull { it.file }.toSet()
         val stranded = runCatching { ModRemoval.stranded(mods, ModIndex(contentDirectory).installed()) }.getOrDefault(emptyList()).map { ContentKind.Mods to it.file }
-        for ((kind, file) in issues.map { it.kind to it.file } + stranded) store.list(kind).firstOrNull { it.id == file && it.enabled }?.let { store.setEnabled(false, it) }
+        val shaders = issues.filter { it.kind == ContentKind.Shaders }
+        // No shader config to switch off: only then is the pack itself turned off.
+        if (shaders.isNotEmpty() && !disableShaders(gameDirectory)) {
+            shaders.forEach { issue -> store.list(ContentKind.Shaders).firstOrNull { it.id == issue.file && it.enabled }?.let { store.setEnabled(false, it) } }
+        }
+        for ((kind, file) in issues.filter { it.kind != ContentKind.Shaders }.map { it.kind to it.file } + stranded) store.list(kind).firstOrNull { it.id == file && it.enabled }?.let { store.setEnabled(false, it) }
     }
+
+    /** Sets the instance's shader option off (`enableShaders=false`, or the legacy `shaderPack=OFF`). False when there's no shader config to change. */
+    internal fun disableShaders(gameDirectory: File): Boolean {
+        var changed = false
+        for (name in listOf("iris.properties", "oculus.properties")) {
+            val file = File(gameDirectory, "config/$name").takeIf { it.isFile } ?: continue
+            file.writeText(setProperty(file.readText(), "enableShaders", "false")); changed = true
+        }
+        val legacy = File(gameDirectory, "optionsshaders.txt")
+        if (!changed && legacy.isFile) { legacy.writeText(setProperty(legacy.readText(), "shaderPack", "OFF")); changed = true }
+        return changed
+    }
+
+    /** [text] with `key=value`, replacing the key's line or adding one; every other line stays as written. */
+    private fun setProperty(text: String, key: String, value: String): String {
+        val lines = text.lines().toMutableList()
+        val at = lines.indexOfFirst { it.trimStart().substringBefore('=').trim() == key && !it.trimStart().startsWith('#') }
+        if (at >= 0) lines[at] = "$key=$value" else { if (lines.lastOrNull()?.isEmpty() == true) lines.removeAt(lines.lastIndex); lines += "$key=$value"; lines += "" }
+        return lines.joinToString("\n")
+    }
+    private val SHADER_MODS = setOf("iris", "oculus", "optifine")
 
     private class Jar(val item: ContentStore.Item, val file: File, val meta: ModJarMetadata)
     /**

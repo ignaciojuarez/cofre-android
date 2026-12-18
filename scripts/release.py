@@ -34,7 +34,7 @@ ALIAS = 'cofre'
 PASSWORD = 'COFRE_KEYSTORE_PASSWORD'
 BUILT_APK = ROOT / 'app/build/outputs/apk/release/app-release.apk'
 REQUIRED = ['lib/arm64-v8a/libcofre.so', 'lib/arm64-v8a/libcofrevk.so', 'lib/arm64-v8a/liblwjgl.so',
-            'assets/runtime/jre-25.tar.xz']
+            'assets/runtime/jre-25.tar.xz', 'assets/runtime/cofre-touch.jar']
 # The updater's contract (core/kit AppRelease): exactly these keys and types.
 FEED_KEYS = {'versionCode': int, 'versionName': str, 'tag': str, 'apk': str, 'size': int, 'sha256': str,
              'minSdk': int, 'notes': str}

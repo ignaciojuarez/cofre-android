@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -134,7 +135,16 @@ private fun WorldActionsSheet(
         uri?.let { model.export(world, it) }
         onDismiss()
     }
-    BlockSheet(onDismiss) {
+    // Scrolls on short screens; Back (restore, copy) or Close stays pinned below.
+    BlockSheet(
+        onDismiss,
+        Modifier.testTag("worldActions"),
+        scrollable = true,
+        footer = {
+            if (page == 0) BlockButton(stringResource(R.string.close), onDismiss, fullWidth = false)
+            else BlockButton(stringResource(R.string.back), { page = 0 }, fullWidth = false)
+        },
+    ) {
         SheetHeader(world.name, onDismiss)
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (page) {
@@ -159,7 +169,6 @@ private fun WorldActionsSheet(
                         }
                     }
                     Note(stringResource(R.string.worlds_restore_note))
-                    BlockButton(stringResource(R.string.back), { page = 0 })
                 }
                 else -> {
                     val others = graph.library.instances.filter { it.id != model.instance.id }
@@ -169,7 +178,6 @@ private fun WorldActionsSheet(
                             BlockRow(target.name, onClick = { model.copy(world, target); onDismiss() })
                         }
                     }
-                    BlockButton(stringResource(R.string.back), { page = 0 })
                 }
             }
         }

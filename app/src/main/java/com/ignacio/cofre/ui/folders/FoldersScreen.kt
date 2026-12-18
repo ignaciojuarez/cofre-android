@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
@@ -51,14 +52,16 @@ import com.ignacio.cofre.design.PaneScroll
 import com.ignacio.cofre.design.PixelGlyph
 import com.ignacio.cofre.design.SectionLabel
 import com.ignacio.cofre.design.Segmented
-import com.ignacio.cofre.design.SelectButton
+import com.ignacio.cofre.design.PickerOption
+import com.ignacio.cofre.design.SearchablePickerSheet
+import com.ignacio.cofre.design.pageScroll
+import com.ignacio.cofre.ui.common.PickerRow
 import com.ignacio.cofre.design.SheetHeader
 import com.ignacio.cofre.design.Spinner
 import com.ignacio.cofre.design.Stat
 import com.ignacio.cofre.design.ToggleRow
 import com.ignacio.cofre.design.Tone
 import com.ignacio.cofre.design.controllerActions
-import com.ignacio.cofre.design.pageScroll
 import com.ignacio.cofre.kit.instances.Instance
 import com.ignacio.cofre.kit.modfolders.ConvertTarget
 import com.ignacio.cofre.kit.modfolders.ModFolder
@@ -359,15 +362,17 @@ private fun made(folder: ModFolder): String? {
 private fun RenameSheet(name: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
     val field = rememberTextFieldState(name)
     val first = rememberFirstFocus()
-    BlockSheet(onDismiss, hugsContent = true) {
+    BlockSheet(
+        onDismiss,
+        hugsContent = true,
+        scrollable = true,
+        footer = {
+            BlockButton(stringResource(R.string.folders_cancel), onDismiss, Modifier.weight(1f))
+            BlockButton(stringResource(R.string.folders_save), { onSave(field.text.toString()) }, Modifier.weight(1f), role = ButtonRole.Primary, enabled = field.text.isNotBlank())
+        },
+    ) {
         SheetHeader(stringResource(R.string.folders_rename_title), onDismiss)
-        Column(Modifier.padding(horizontal = 16.dp).padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Field(field, stringResource(R.string.folders_name), Modifier.focusRequester(first))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BlockButton(stringResource(R.string.folders_cancel), onDismiss, Modifier.weight(1f))
-                BlockButton(stringResource(R.string.folders_save), { onSave(field.text.toString()) }, Modifier.weight(1f), role = ButtonRole.Primary, enabled = field.text.isNotBlank())
-            }
-        }
+        Field(field, stringResource(R.string.folders_name), Modifier.padding(horizontal = 16.dp).padding(top = 10.dp).focusRequester(first))
     }
 }
 
@@ -380,30 +385,45 @@ fun DeleteSheet(card: FolderCard, targets: List<ModFolder>, onDelete: (String?) 
 @Composable
 fun DeleteContent(card: FolderCard, targets: List<ModFolder>, onDelete: (String?) -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     var moveTo by rememberSaveable { mutableStateOf("") }
+    var picking by rememberSaveable { mutableStateOf(false) }
     val first = rememberFirstFocus()
     val users = card.usedBy.size
+    val noMods = stringResource(R.string.folders_no_mods)
+    // The body scrolls on a short screen; Cancel and Delete stay pinned under it.
     Column(modifier) {
         SheetHeader(stringResource(R.string.folders_delete_title, card.folder.name), onDismiss)
-        Column(Modifier.padding(horizontal = 16.dp).padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val scroll = rememberScrollState()
+        Column(
+            Modifier.weight(1f, fill = false).pageScroll(scroll).verticalScroll(scroll).padding(horizontal = 16.dp).padding(top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             if (users > 0) {
                 CofreText(LocalContext.current.resources.getQuantityString(R.plurals.folders_delete_used, users, users), CofreTheme.type.body)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CofreText(stringResource(R.string.folders_move_to), CofreTheme.type.label, color = CofreTheme.colors.muted)
-                    SelectButton(
-                        stringResource(R.string.folders_move_to),
-                        moveTo,
-                        { moveTo = it },
-                        listOf("" to stringResource(R.string.folders_no_mods)) + targets.map { it.id to it.name },
-                        Modifier.weight(1f),
-                    )
-                }
+                PickerRow(
+                    stringResource(R.string.folders_move_to),
+                    targets.firstOrNull { it.id == moveTo }?.name ?: noMods,
+                    { picking = true },
+                    Modifier.testTag("deleteFolder.moveTo"),
+                    glyph = PixelGlyph.Chest,
+                )
             }
             CofreText(stringResource(R.string.folders_delete_note), CofreTheme.type.secondary, color = CofreTheme.colors.muted)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BlockButton(stringResource(R.string.folders_cancel), onDismiss, Modifier.weight(1f).focusRequester(first))
-                BlockButton(stringResource(R.string.folders_delete_folder), { onDelete(moveTo.ifEmpty { null }) }, Modifier.weight(1f), role = ButtonRole.Danger)
-            }
         }
+        Row(Modifier.padding(horizontal = 16.dp).padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BlockButton(stringResource(R.string.folders_cancel), onDismiss, Modifier.weight(1f).focusRequester(first))
+            BlockButton(stringResource(R.string.folders_delete_folder), { onDelete(moveTo.ifEmpty { null }) }, Modifier.weight(1f), role = ButtonRole.Danger)
+        }
+    }
+    if (picking) {
+        SearchablePickerSheet(
+            stringResource(R.string.folders_move_to),
+            listOf(PickerOption("", noMods)) + targets.map { PickerOption(it.id, it.name, it.label) },
+            moveTo,
+            onSelect = { moveTo = it.id; picking = false },
+            onDismiss = { picking = false },
+            searchPlaceholder = stringResource(R.string.search),
+            showSearch = targets.size > 6,
+        )
     }
 }
 

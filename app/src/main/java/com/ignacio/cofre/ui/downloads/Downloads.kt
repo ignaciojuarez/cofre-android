@@ -1,17 +1,29 @@
 package com.ignacio.cofre.ui.downloads
 
 import android.net.ConnectivityManager
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ignacio.cofre.AppGraph
 import com.ignacio.cofre.kit.downloads.DownloadItem
+import com.ignacio.cofre.kit.downloads.DownloadProgress
 import com.ignacio.cofre.kit.downloads.DownloadQueue
 import com.ignacio.cofre.kit.downloads.DownloadSummary
 import com.ignacio.cofre.work
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * A mod, pack or modpack install that downloads through its own staged queue (so a failure rolls back), shown here
+ * beside the global queue. [progress] is null while it waits its turn (the folder's lock) or plans.
+ */
+@Immutable
+data class InstallActivity(val id: String, val title: String, val progress: DownloadProgress? = null) {
+    val queued: Boolean get() = progress == null || progress.items.isEmpty()
+    val fraction: Float? get() = progress?.takeIf { it.totalBytes > 0 }?.let { (it.bytes.toFloat() / it.totalBytes).coerceIn(0f, 1f) }
+}
 
 /**
  * The download queue as screen state: the Play strip and the Downloads sheet. Running happens in the app scope;
@@ -30,6 +42,10 @@ class Downloads(private val graph: AppGraph) {
     var asking by mutableStateOf<List<DownloadItem>>(emptyList())
         private set
     var error by mutableStateOf<String?>(null)
+    /** Installs in progress or waiting, newest last. */
+    var installs by mutableStateOf<List<InstallActivity>>(emptyList())
+        private set
+    private val installLock = Any()
     private var job: Job? = null
 
     init {
@@ -87,5 +103,16 @@ class Downloads(private val graph: AppGraph) {
     /** "Wait for Wi-Fi": the ask doesn't come back for these. */
     fun waitForWifi() {
         asking = emptyList()
+    }
+
+    /** Shows (or moves along) install [id]; safe from any thread. */
+    fun track(id: String, title: String, progress: DownloadProgress?) = synchronized(installLock) {
+        val next = InstallActivity(id, title, progress)
+        installs = if (installs.any { it.id == id }) installs.map { if (it.id == id) next else it } else installs + next
+    }
+
+    /** Install [id] finished, failed or was rolled back. */
+    fun finish(id: String) = synchronized(installLock) {
+        installs = installs.filterNot { it.id == id }
     }
 }

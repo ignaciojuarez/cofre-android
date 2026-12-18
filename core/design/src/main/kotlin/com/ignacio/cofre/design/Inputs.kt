@@ -15,18 +15,25 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +56,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -57,8 +68,15 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.coerceAtMost
+import androidx.compose.ui.unit.coerceIn
+import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlin.math.roundToInt
 
@@ -217,6 +235,7 @@ public fun Field(
     error: String? = null,
     trailingNote: String? = null,
     enabled: Boolean = true,
+    onSubmit: (() -> Unit)? = null,
 ) {
     val c = CofreTheme.colors
     val type = CofreTheme.type
@@ -250,16 +269,21 @@ public fun Field(
         .padding(vertical = 3.dp)
         .focusRing()
         .semantics { contentDescription = label }
+    val keyboardOptions = if (onSubmit != null) KeyboardOptions(imeAction = ImeAction.Done) else KeyboardOptions.Default
     Column(modifier.alpha(if (enabled) 1f else CofreBlock.DISABLED_ALPHA), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (kind == FieldKind.Secure) {
             BasicSecureTextField(
                 state, fieldModifier, enabled = enabled, textStyle = style, interactionSource = interaction,
+                keyboardOptions = keyboardOptions,
+                onKeyboardAction = onSubmit?.let { submit -> { submit() } },
                 cursorBrush = SolidColor(c.accent),
                 decorator = { decorate(it) },
             )
         } else {
             BasicTextField(
                 state, fieldModifier, enabled = enabled, textStyle = style, interactionSource = interaction,
+                keyboardOptions = keyboardOptions,
+                onKeyboardAction = onSubmit?.let { submit -> { submit() } },
                 cursorBrush = SolidColor(c.accent),
                 lineLimits = if (kind == FieldKind.Mono) TextFieldLineLimits.MultiLine() else TextFieldLineLimits.SingleLine,
                 decorator = { decorate(it) },
@@ -285,7 +309,9 @@ private val SearchGlyph = listOf(
 
 /**
  * A block that opens a menu of [options]. The menu takes focus on the current choice; B or a tap outside
- * closes it. [compact] is the small trailing variant for rows ("0.16.14 ▾").
+ * closes it and focus goes back to the button. [compact] is the small trailing variant for rows ("0.16.14 ▾").
+ * When [selection] isn't among [options], the button shows [emptyFallback], else a String selection as is,
+ * else "—".
  */
 @Composable
 public fun <T> SelectButton(
@@ -295,15 +321,17 @@ public fun <T> SelectButton(
     options: List<Pair<T, String>>,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    emptyFallback: String? = null,
 ) {
     val c = CofreTheme.colors
     var open by remember { mutableStateOf(false) }
-    val current = options.firstOrNull { it.first == selection }?.second ?: "—"
-    Box(modifier) {
+    var anchor by remember { mutableStateOf(IntRect.Zero) }
+    val current = selectLabel(selection, options, emptyFallback)
+    Box(modifier.onGloballyPositioned { anchor = it.boundsInWindow().roundToIntRect() }) {
         if (compact) {
             Row(
                 Modifier
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = CofreSpacing.hit)
                     .blockClickable { open = true }
                     .semantics { contentDescription = "$label, $current" },
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -330,7 +358,7 @@ public fun <T> SelectButton(
             }
         }
         if (open) {
-            BlockMenu(options, selection, onDismiss = { open = false }) {
+            BlockMenu(options, selection, onDismiss = { open = false }, anchor = anchor) {
                 onSelect(it)
                 open = false
             }
@@ -338,42 +366,123 @@ public fun <T> SelectButton(
     }
 }
 
+/** The button text: the selected option's, else [emptyFallback], else a non-blank String selection, else "—". */
+internal fun <T> selectLabel(selection: T, options: List<Pair<T, String>>, emptyFallback: String?): String =
+    options.firstOrNull { it.first == selection }?.second
+        ?: emptyFallback
+        ?: (selection as? CharSequence)?.toString()?.takeIf { it.isNotBlank() }
+        ?: "—"
+
+/** Where a menu opens, in px: below its anchor unless that side is short of [wanted] and above has more room. */
+internal data class MenuPlacement(val above: Boolean, val maxHeight: Int)
+
+internal fun menuPlacement(
+    anchorTop: Int,
+    anchorBottom: Int,
+    windowTop: Int,
+    windowBottom: Int,
+    wanted: Int,
+    minimum: Int,
+    gap: Int,
+): MenuPlacement {
+    val below = windowBottom - anchorBottom - gap
+    val aboveRoom = anchorTop - gap - windowTop
+    val above = below < wanted && aboveRoom > below
+    return MenuPlacement(above, (if (above) aboveRoom else below).coerceAtLeast(minimum))
+}
+
+/** Puts the menu under (or over) its anchor, start-aligned, kept inside the window by [margin]. */
+private class MenuPositionProvider(private val above: Boolean, private val gap: Int, private val margin: Int) :
+    PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.left else anchorBounds.right - popupContentSize.width
+        val y = if (above) anchorBounds.top - gap - popupContentSize.height else anchorBounds.bottom + gap
+        return IntOffset(
+            x.coerceIn(margin, (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin)),
+            y.coerceIn(margin, (windowSize.height - popupContentSize.height - margin).coerceAtLeast(margin)),
+        )
+    }
+}
+
+private val MenuItemGap = 2.dp
+private val MenuPadding = 4.dp
+
+/**
+ * The menu: as wide as its anchor within 220–360 dp, as tall as the room on the side it opens on, scrolling
+ * by touch, D-pad and L2/R2. Opens with the current choice in view and, with a controller, focused.
+ */
 @Composable
 private fun <T> BlockMenu(
     options: List<Pair<T, String>>,
     selection: T,
     onDismiss: () -> Unit,
+    anchor: IntRect = IntRect.Zero,
     onPick: (T) -> Unit,
 ) {
     val c = CofreTheme.colors
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val window = LocalWindowInfo.current.containerSize.takeIf { it.height > 0 }
+        ?: IntSize(view.rootView.width, view.rootView.height)
+    val insets = WindowInsets.safeDrawing
+    val gap = with(density) { 4.dp.roundToPx() }
+    val margin = with(density) { 8.dp.roundToPx() }
+    val row = CofreSpacing.hit + MenuItemGap
+    val placement = with(density) {
+        menuPlacement(
+            anchorTop = anchor.top,
+            anchorBottom = anchor.bottom,
+            windowTop = insets.getTop(this) + margin,
+            windowBottom = window.height - insets.getBottom(this) - margin,
+            wanted = (row * options.size + MenuPadding * 2).roundToPx(),
+            minimum = (row * 3 + MenuPadding * 2).roundToPx(),
+            gap = gap,
+        )
+    }
+    val width = with(density) {
+        anchor.width.toDp().coerceIn(220.dp, 360.dp).coerceAtMost((window.width - 2 * margin).toDp())
+    }
+    val position = remember(placement.above, gap, margin) { MenuPositionProvider(placement.above, gap, margin) }
     Popup(
-        offset = with(LocalDensity.current) { IntOffset(0, 4.dp.roundToPx()) },
+        popupPositionProvider = position,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
         // The menu claims focus for its top item as it opens; then it moves to the current choice.
         val current = remember { FocusRequester() }
+        val bring = remember { BringIntoViewRequester() }
+        val scroll = rememberScrollState()
         LaunchedEffect(Unit) {
             withFrameNanos {}
+            runCatching { bring.bringIntoView() }
             withFrameNanos {}
             runCatching { current.requestFocus() }
         }
         ScreenFocus(claim = true, Modifier.controllerInput(onBack = onDismiss)) {
             Column(
                 Modifier
-                    .width(260.dp)
+                    .width(width)
+                    .heightIn(max = with(density) { placement.maxHeight.toDp() })
                     .block(BlockKind.Raised)
-                    .padding(4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                    .padding(MenuPadding)
+                    .pageScroll(scroll)
+                    .verticalScroll(scroll),
+                verticalArrangement = Arrangement.spacedBy(MenuItemGap),
             ) {
                 options.forEach { (value, text) ->
                     val on = value == selection
                     Row(
                         Modifier
-                            .then(if (on) Modifier.focusRequester(current) else Modifier)
+                            .then(if (on) Modifier.bringIntoViewRequester(bring).focusRequester(current) else Modifier)
                             .fillMaxWidth()
-                            .heightIn(min = 40.dp)
-                            .blockClickable(role = Role.RadioButton) { onPick(value) }
+                            .heightIn(min = CofreSpacing.hit)
+                            .focusRing()
+                            .selectable(on, null, null, role = Role.RadioButton) { onPick(value) }
                             .background(if (on) c.button else Color.Transparent)
                             .padding(horizontal = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -259,6 +259,7 @@ private fun InputsPage() {
     var on by remember { mutableStateOf(true) }
     var memory by remember { mutableFloatStateOf(6f) }
     var version by remember { mutableStateOf("26.2") }
+    var build by remember { mutableStateOf(SampleBuilds[12]) }
     var chip by remember { mutableStateOf("All") }
     var filter by remember { mutableStateOf(true) }
     val name = rememberTextFieldState("Survival")
@@ -285,6 +286,7 @@ private fun InputsPage() {
                 BlockRow("Loader version", trailing = {
                     SelectButton("Loader", "93", {}, listOf("93" to "26.2.0.93"), compact = true)
                 })
+                SelectButton("NeoForge build", build, { build = it }, SampleBuilds.map { it to "NeoForge $it" })
             }
         },
         right = {
@@ -407,6 +409,18 @@ private val SampleGallery = listOf(
     GalleryItem("https://example.invalid/4", "Night, image 3 of 3"),
 )
 
+private val SampleBuilds = (93 downTo 54).map { "26.2.0.$it" }
+
+private val SamplePicker = SampleBuilds.mapIndexed { i, build ->
+    PickerOption(
+        build,
+        "NeoForge $build",
+        subtitle = if (i == 0) "Released today" else null,
+        badge = when (i) { 0 -> "Latest"; 1 -> "Recommended"; else -> null },
+        section = if (i < 10) "26.2" else "Older",
+    )
+}
+
 @Composable
 private fun OverlaysPage() {
     Columns(
@@ -418,6 +432,31 @@ private fun OverlaysPage() {
                         ValueRow("Version", "26.2", {})
                         ValueRow("Loader", "NeoForge", {})
                     }
+                }
+            }
+            ListSection(label = "Picker · long list") {
+                SheetPanel(
+                    Modifier.fillMaxWidth(),
+                    maxHeight = 280.dp,
+                    footer = { PickerFooter({}) { BlockButton("Refresh", {}, size = ButtonSize.Small) } },
+                ) {
+                    PickerBody(
+                        title = "NeoForge build",
+                        options = SamplePicker,
+                        selectedId = SampleBuilds[1],
+                        onSelect = {},
+                        onDismiss = {},
+                        searchPlaceholder = "Search builds",
+                        showSearch = true,
+                        loading = false,
+                        error = null,
+                        onRetry = null,
+                        emptyText = "No matches",
+                        toggleLabel = "Show betas",
+                        toggleChecked = false,
+                        onToggleChange = {},
+                        headerNote = null,
+                    )
                 }
             }
         },

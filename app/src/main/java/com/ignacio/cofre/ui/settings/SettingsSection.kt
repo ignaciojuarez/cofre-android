@@ -21,10 +21,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,6 +67,9 @@ import com.ignacio.cofre.design.ToggleRow
 import com.ignacio.cofre.design.Tone
 import com.ignacio.cofre.design.ValueRow
 import com.ignacio.cofre.design.Banner
+import com.ignacio.cofre.design.BlockSheet
+import com.ignacio.cofre.design.SectionLabel
+import com.ignacio.cofre.design.SheetHeader
 import com.ignacio.cofre.design.block
 import com.ignacio.cofre.design.controllerActions
 import com.ignacio.cofre.kit.logs.LogFile
@@ -228,14 +237,43 @@ private fun ControllerPane(graph: AppGraph) {
 private fun CurseForgePane(graph: AppGraph) {
     val current by graph.curseForgeKey.collectAsStateWithLifecycle()
     val key = rememberTextFieldState(current.orEmpty())
+    /** What the last Save or Clear did. */
+    var done by rememberSaveable { mutableStateOf<Int?>(null) }
+    val typed = key.text.toString().trim()
+    val canSave = typed.isNotEmpty() && typed != current
+    val save = {
+        if (canSave) {
+            graph.setCurseForgeKey(typed)
+            done = R.string.curseforge_saved_now
+        }
+    }
     ListSection {
-        Field(key, stringResource(R.string.curseforge_key), kind = FieldKind.Secure, placeholder = stringResource(R.string.curseforge_placeholder))
+        // Enter on a hardware keyboard or controller saves, like the Save button.
+        Field(
+            key,
+            stringResource(R.string.curseforge_key),
+            Modifier.testTag("curseforge.key").onPreviewKeyEvent { e ->
+                val enter = e.key == Key.Enter || e.key == Key.NumPadEnter
+                if (enter && e.type == KeyEventType.KeyUp) save()
+                enter
+            },
+            kind = FieldKind.Secure,
+            placeholder = stringResource(R.string.curseforge_placeholder),
+            onSubmit = save,
+        )
         Note(stringResource(R.string.curseforge_note))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        BlockButton(stringResource(R.string.save), { graph.setCurseForgeKey(key.text.toString()) }, Modifier.weight(1f), role = ButtonRole.Primary, enabled = key.text.isNotBlank() && key.text.toString() != current)
-        BlockButton(stringResource(R.string.clear), { graph.setCurseForgeKey(null); key.edit { replace(0, length, "") } }, Modifier.weight(1f), enabled = current != null)
+        BlockButton(stringResource(R.string.save), save, Modifier.weight(1f).testTag("curseforge.save"), role = ButtonRole.Primary, enabled = canSave)
+        BlockButton(
+            stringResource(R.string.clear),
+            { graph.setCurseForgeKey(null); key.edit { replace(0, length, "") }; done = R.string.curseforge_cleared },
+            Modifier.weight(1f).testTag("curseforge.clear"),
+            enabled = current != null,
+        )
     }
+    // Typing a new key hides the last answer until it's saved.
+    done?.takeIf { !canSave }?.let { Banner(stringResource(it), PixelGlyph.Check, Modifier.testTag("curseforge.done"), tone = Tone.Success) }
     Meta(stringResource(if (current != null) R.string.curseforge_saved else R.string.curseforge_none), tone = if (current != null) Tone.Success else null)
 }
 
@@ -297,7 +335,43 @@ private fun LogsPane(graph: AppGraph) {
             Note(stringResource(R.string.logs_empty), Modifier.padding(horizontal = 20.dp))
         }
         LogView(model.lines, Modifier.padding(horizontal = 20.dp).fillMaxWidth().weight(1f).heightIn(min = 120.dp))
-        BlockButton(stringResource(R.string.logs_share), model::share, Modifier.padding(horizontal = 20.dp), icon = PixelGlyph.Paper)
+        BlockButton(stringResource(R.string.logs_share), model::openPreview, Modifier.padding(horizontal = 20.dp).testTag("logs.share"), icon = PixelGlyph.Paper)
+    }
+    model.preview?.let { ReportPreviewSheet(it, onShare = model::share, onDismiss = model::closePreview) }
+}
+
+/** What the redacted report holds (device, app, file counts, its last lines as they'll read) before it's shared. */
+@Composable
+private fun ReportPreviewSheet(preview: LogsModel.ReportPreview, onShare: () -> Unit, onDismiss: () -> Unit) {
+    val context = preview.context
+    BlockSheet(
+        onDismiss,
+        Modifier.testTag("report.preview"),
+        scrollable = true,
+        footer = {
+            BlockButton(stringResource(R.string.cancel), onDismiss, Modifier.weight(1f))
+            BlockButton(stringResource(R.string.report_share), onShare, Modifier.weight(1f).testTag("report.share"), role = ButtonRole.Primary, icon = PixelGlyph.Paper)
+        },
+    ) {
+        SheetHeader(stringResource(R.string.report_preview_title), onDismiss)
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ListSection(label = stringResource(R.string.report_preview_about)) {
+                ValueRow(stringResource(R.string.about_version), context.appVersion.orEmpty(), {}, chevron = false)
+                ValueRow(stringResource(R.string.report_preview_device), listOfNotNull(context.device, context.android?.let { "Android $it" }).joinToString(" · "), {}, chevron = false)
+            }
+            ListSection(label = stringResource(R.string.report_preview_files)) {
+                ValueRow("logs.txt", pluralStringResource(R.plurals.report_preview_lines, preview.logLines, preview.logLines), {}, chevron = false)
+                ValueRow("crash-reports/", pluralStringResource(R.plurals.report_preview_count, preview.crashReports, preview.crashReports), {}, chevron = false)
+                ValueRow("report.json", stringResource(R.string.report_preview_json), {}, chevron = false)
+            }
+            Banner(stringResource(R.string.report_preview_redacted), PixelGlyph.Shield, tone = Tone.Accent)
+            if (preview.sample.isNotEmpty()) {
+                SectionLabel(stringResource(R.string.report_preview_sample))
+                Column(Modifier.fillMaxWidth().block(BlockKind.Well).padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    preview.sample.forEach { CofreText(it, CofreTheme.type.code, color = CofreTheme.colors.inkSoft, maxLines = 2) }
+                }
+            }
+        }
     }
 }
 

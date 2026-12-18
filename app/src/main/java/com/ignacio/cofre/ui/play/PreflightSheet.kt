@@ -15,7 +15,6 @@ import com.ignacio.cofre.design.BlockButton
 import com.ignacio.cofre.design.BlockKind
 import com.ignacio.cofre.design.BlockSheet
 import com.ignacio.cofre.design.ButtonRole
-import com.ignacio.cofre.design.ButtonSize
 import com.ignacio.cofre.design.CofreText
 import com.ignacio.cofre.design.CofreTheme
 import com.ignacio.cofre.design.PixelGlyph
@@ -34,9 +33,33 @@ fun PreflightSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BlockSheet(onDismiss, modifier.testTag("preflight"), hugsContent = true) {
+    // The lines scroll on a short screen; the three answers stay pinned below them.
+    BlockSheet(
+        onDismiss,
+        modifier.testTag("preflight"),
+        scrollable = true,
+        footer = {
+            if (preflight.missing.isNotEmpty()) {
+                BlockButton(
+                    stringResource(R.string.stopped_get_mods), onGetMods, Modifier.weight(1f).testTag("preflight.getMods"),
+                    role = ButtonRole.Primary, loading = preflight.gettingMods, enabled = !preflight.busy,
+                )
+            }
+            if (preflight.issues.isNotEmpty()) {
+                BlockButton(
+                    stringResource(R.string.preflight_turn_off), onTurnOff, Modifier.weight(1f).testTag("preflight.turnOff"),
+                    role = if (preflight.missing.isEmpty()) ButtonRole.Primary else ButtonRole.Secondary,
+                    loading = preflight.turningOff, enabled = !preflight.busy,
+                )
+            }
+            BlockButton(
+                stringResource(R.string.preflight_play_anyway), onPlayAnyway, Modifier.weight(1f).testTag("preflight.playAnyway"),
+                icon = PixelGlyph.Play, enabled = !preflight.busy,
+            )
+        },
+    ) {
         SheetHeader(stringResource(R.string.preflight_title), onDismiss)
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (preflight.missing.isNotEmpty()) {
                 CofreText(stringResource(R.string.preflight_body), CofreTheme.type.body)
                 Lines(preflight.lines)
@@ -46,23 +69,6 @@ fun PreflightSheet(
                 Lines(preflight.issues.map { stringResource(R.string.preflight_issue, it.name, it.reason) })
             }
             preflight.error?.let { Banner(it, PixelGlyph.Cross, tone = Tone.Danger) }
-            if (preflight.missing.isNotEmpty()) {
-                BlockButton(
-                    stringResource(R.string.stopped_get_mods), onGetMods, Modifier.testTag("preflight.getMods"),
-                    role = ButtonRole.Primary, size = ButtonSize.Large, loading = preflight.gettingMods, enabled = !preflight.busy,
-                )
-            }
-            if (preflight.issues.isNotEmpty()) {
-                BlockButton(
-                    stringResource(R.string.preflight_turn_off), onTurnOff, Modifier.testTag("preflight.turnOff"),
-                    role = if (preflight.missing.isEmpty()) ButtonRole.Primary else ButtonRole.Secondary,
-                    size = ButtonSize.Large, loading = preflight.turningOff, enabled = !preflight.busy,
-                )
-            }
-            BlockButton(
-                stringResource(R.string.preflight_play_anyway), onPlayAnyway, Modifier.testTag("preflight.playAnyway"),
-                size = ButtonSize.Large, icon = PixelGlyph.Play, enabled = !preflight.busy,
-            )
         }
     }
 }

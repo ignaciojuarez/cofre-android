@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.hardware.input.InputManager
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +20,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -28,11 +30,13 @@ import java.io.File
 import java.net.Inet6Address
 import java.util.TimeZone
 import kotlin.concurrent.thread
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * Runs the game in the `:game` process: a full-screen SurfaceView whose window goes to Vulkan
  * through the GLFW shim, input forwarded to the shim, and a JVM started from a [LaunchSpec].
+ * Touch controls ([TouchOverlay]) are a plain Canvas view on top; the game's window never sees EGL or GL.
  * When the JVM ends, the process writes an [ExitRecord] and exits; the launcher's activity is
  * underneath and reads it.
  */
@@ -51,11 +55,28 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         private var started = false // one JVM per process
         private var wantCapture = false // the game captured the cursor (mouse-look)
         private var activity: GameActivity? = null
+        private var keyboardShown = false
+        private val PAD_AXES = intArrayOf(
+            MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, MotionEvent.AXIS_HAT_X,
+            MotionEvent.AXIS_HAT_Y, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER,
+        )
+        // Cofre Touch's reports, one listener per process (the port is the mod's).
+        private var touchState: TouchState? = null
+        private val touchChannel = TouchStateChannel { state ->
+            touchState = state
+            activity?.overlay?.state = state
+        }
     }
 
     private lateinit var view: SurfaceView
+    private lateinit var overlay: TouchOverlay
     private lateinit var nativeDir: File
     private val gamepad = GamepadMapper(inMenu = { !wantCapture })
+    private val pads = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) = gamepad.refresh()
+        override fun onInputDeviceRemoved(deviceId: Int) = gamepad.refresh()
+        override fun onInputDeviceChanged(deviceId: Int) = gamepad.refresh()
+    }
     private var hasSurface = false
     private var surfaceWidth = 0
     private var surfaceHeight = 0
@@ -109,8 +130,16 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             setOnGenericMotionListener { _, e -> onGenericMotion(e) }
             setOnCapturedPointerListener { _, e -> onCapturedPointer(e) }
         }
-        setContentView(view)
+        overlay = TouchOverlay(this, inWorld = { wantCapture }, keyboardUp = { keyboardShown }, toggleKeyboard = { showKeyboard(!keyboardShown) })
+        overlay.state = touchState
+        setContentView(FrameLayout(this).apply {
+            addView(view)
+            addView(this@GameActivity.overlay) // above the SurfaceView: it sees touches first and passes on what it doesn't use
+        })
         view.requestFocus()
+        getSystemService(InputManager::class.java).registerInputDeviceListener(pads, null)
+        gamepad.refresh()
+        touchChannel.start()
         hideSystemBars()
         if (Build.VERSION.SDK_INT >= 33) {
             // Gesture back (no key event) → Escape, like the Back key below.
@@ -126,6 +155,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        if (::overlay.isInitialized) getSystemService(InputManager::class.java).unregisterInputDeviceListener(pads)
         if (activity === this) activity = null
         super.onDestroy()
     }
@@ -182,11 +212,14 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun setCapture(capture: Boolean) {
+        if (capture != wantCapture) overlay.worldChanged()
         wantCapture = capture
         if (capture && hasWindowFocus()) view.requestPointerCapture() else if (!capture) view.releasePointerCapture()
     }
 
     private fun showKeyboard(show: Boolean) {
+        keyboardShown = show
+        overlay.invalidate()
         val input = getSystemService(InputMethodManager::class.java)
         if (show) input.showSoftInput(view, 0) else input.hideSoftInputFromWindow(view.windowToken, 0)
     }
@@ -199,6 +232,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         super.onStop()
         if (replaced) return
         gamepad.releaseAll()
+        overlay.releaseAll()
         GameBridge.iconify(true)
         GameBridge.focus(false)
         GameBridge.windowSize(0, 0)
@@ -247,6 +281,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             if (wantCapture) view.requestPointerCapture()
         } else {
             gamepad.releaseAll()
+            overlay.releaseAll()
         }
         if (hasSurface) GameBridge.focus(hasFocus)
     }
@@ -261,7 +296,10 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     // ---- Input ---------------------------------------------------------------------------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (gamepad.handles(event) && gamepad.onKey(event)) return true
+        if (gamepad.handles(event) && gamepad.onKey(event)) {
+            overlay.controllerUsed()
+            return true
+        }
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_UP) tapEscape()
             return true
@@ -287,6 +325,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private fun onGenericMotion(event: MotionEvent): Boolean {
         if (gamepad.handles(event)) {
             gamepad.onMotion(event)
+            // A pad's resting sticks still send noise: only real input hides the touch controls.
+            if (PAD_AXES.any { abs(event.getAxisValue(it)) > 0.3f }) overlay.controllerUsed()
             return true
         }
         if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return false

@@ -126,7 +126,7 @@ fun SnapshotItem(row: SnapshotRow, onRestore: () -> Unit, modifier: Modifier = M
 /** Snapshots of one folder, Restore on each; null rows means still loading. */
 @Composable
 fun SnapshotsSheet(rows: List<SnapshotRow>?, onRestore: (Snapshots.Snapshot) -> Unit, onDismiss: () -> Unit) {
-    BlockSheet(onDismiss, hugsContent = false) {
+    BlockSheet(onDismiss, scrollable = true, footer = { BlockButton(stringResource(R.string.close), onDismiss, fullWidth = false) }) {
         SheetHeader(stringResource(R.string.folders_snapshots), onDismiss)
         SnapshotsContent(rows, onRestore)
     }

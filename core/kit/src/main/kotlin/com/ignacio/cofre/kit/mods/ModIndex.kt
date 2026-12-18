@@ -40,14 +40,27 @@ class ModIndex(val instance: File) {
             val hashes = jars().associate { key(it.name) to cache.sha1(it) }.also { cache.save() }
             hashes.forEach { (name, sha) -> entries[name]?.takeIf { it.sha1 == null }?.let { entries[name] = it.copy(sha1 = sha) } }
             val unknown = hashes.filter { (name, sha) -> entries[name]?.sha1 != sha }
-            val found = unknown.values.distinct().chunked(500).flatMap { client.versionFiles(it).entries }.associate { it.key to it.value }
+            // Hashes Modrinth said it doesn't know are remembered for a day, so reopening a folder doesn't ask again.
+            val misses = readMisses(System.currentTimeMillis())
+            val ask = unknown.values.distinct().filter { it !in misses }
+            val found = ask.chunked(500).flatMap { client.versionFiles(it).entries }.associate { it.key to it.value }
             for ((name, hash) in unknown) {
                 entries.remove(name)
                 val version = found[hash] ?: continue
                 entries[name] = Entry(version.projectId, version.id, channel = VersionChannel.from(version.versionType), sha1 = hash)
             }
+            writeMisses(misses + ask.filter { it !in found }.associateWith { System.currentTimeMillis() }, hashes.values.toSet())
             entries.keys.retainAll(hashes.keys); write(entries); entries
         } finally { InstanceStore.lock(instance).unlock() }
+    }
+    private val missFile: File get() = File(instance, ".cofre/unknown-hashes.json")
+    /** sha1 → when Modrinth last said it doesn't know it; older than [MISS_TTL_MS] counts as never asked. */
+    private fun readMisses(now: Long): Map<String, Long> =
+        runCatching { Kit.json.decodeFromString<Map<String, Long>>(missFile.readText()) }.getOrDefault(emptyMap()).filterValues { now - it in 0 until MISS_TTL_MS }
+    private fun writeMisses(misses: Map<String, Long>, present: Set<String>) {
+        val kept = misses.filterKeys { it in present }
+        if (kept.isEmpty() && !missFile.exists()) return
+        runCatching { missFile.parentFile?.mkdirs(); FileOps.atomic(missFile, Kit.json.encodeToString(kept).toByteArray()) }
     }
     /**
      * Pins (or unpins) the jar with index [key]: [ModUpdates.check] skips pinned jars. False when the index doesn't know
@@ -64,6 +77,7 @@ class ModIndex(val instance: File) {
     companion object {
         /** The index key of a jar in `mods/`: its name without `.disabled`. */
         fun key(jar: String): String = jar.removeSuffix(".disabled")
+        private const val MISS_TTL_MS = 24 * 60 * 60 * 1000L
     }
 }
 /** A single file name (no folders, no `..`): mod files from APIs and indexes go through this before touching disk. */

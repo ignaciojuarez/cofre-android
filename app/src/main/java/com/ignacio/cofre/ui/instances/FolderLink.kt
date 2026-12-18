@@ -271,13 +271,26 @@ internal fun DeleteInstanceSheet(
     val info = folders?.firstOrNull { it.folder.id == instance.modFolder }
     val others = info?.users.orEmpty().filter { it.id != instance.id }
     var alsoFolder by rememberSaveable(instance.id) { mutableStateOf(false) }
-    val scroll = rememberScrollState()
-    BlockSheet(onDismiss, Modifier.testTag("deleteInstance"), hugsContent = true) {
+    BlockSheet(
+        onDismiss,
+        Modifier.testTag("deleteInstance"),
+        hugsContent = true,
+        scrollable = true,
+        footer = {
+            BlockButton(stringResource(R.string.cancel), onDismiss, Modifier.weight(1f))
+            BlockButton(
+                stringResource(R.string.delete_confirm),
+                {
+                    graph.library.trash(instance.id, alsoFolder = alsoFolder && info != null && others.isEmpty())
+                    onDismiss()
+                },
+                Modifier.weight(1f).testTag("deleteInstance.confirm"),
+                role = ButtonRole.Danger,
+            )
+        },
+    ) {
         SheetHeader(stringResource(R.string.delete_title, instance.name), onDismiss)
-        Column(
-            Modifier.weight(1f, fill = false).pageScroll(scroll).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CofreText(stringResource(R.string.delete_body), CofreTheme.type.body, color = CofreTheme.colors.inkSoft)
             if (info != null) {
                 val name = info.folder.name
@@ -297,18 +310,6 @@ internal fun DeleteInstanceSheet(
                     )
                 }
             }
-        }
-        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BlockButton(stringResource(R.string.cancel), onDismiss, Modifier.weight(1f))
-            BlockButton(
-                stringResource(R.string.delete_confirm),
-                {
-                    graph.library.trash(instance.id, alsoFolder = alsoFolder && info != null && others.isEmpty())
-                    onDismiss()
-                },
-                Modifier.weight(1f).testTag("deleteInstance.confirm"),
-                role = ButtonRole.Danger,
-            )
         }
     }
 }

@@ -38,11 +38,25 @@ class Versions(private val http: OkHttpClient = Kit.http) {
 }
 
 @Serializable data class NeoForgeVersion(val version: String) {
-    init { require(version.matches(Regex("26\\.2\\.0\\.[0-9]+(?:-beta)?"))) }
+    init { require(version.matches(PATTERN)) }
     val installerUrl: String get() = "https://maven.neoforged.net/releases/net/neoforged/neoforge/$version/neoforge-$version-installer.jar"
+    val prerelease: Boolean get() = isPrerelease(version)
     companion object {
         const val METADATA_URL = "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
-        fun parseMetadata(xml: String): List<NeoForgeVersion> = Regex("<version>\\s*(26\\.2\\.0\\.[0-9]+(?:-beta)?)\\s*</version>").findAll(xml)
-            .map { NeoForgeVersion(it.groupValues[1]) }.distinct().sortedByDescending { it.version.removeSuffix("-beta").substringAfterLast('.').toInt() }.toList()
+        private const val BUILD = "26\\.2\\.0\\.[0-9]+(?:-(?:beta|alpha|rc)(?:[.-]?[0-9]+)?)?"
+        private val PATTERN = Regex(BUILD)
+        private val SUFFIX = Regex("-(?:beta|alpha|rc)", RegexOption.IGNORE_CASE)
+        /** Newest build first; a stable build before a pre-release with the same number. */
+        val ORDER: Comparator<String> = compareByDescending<String> { build(it) }.thenBy { isPrerelease(it) }.thenByDescending { it }
+        fun parseMetadata(xml: String): List<NeoForgeVersion> = Regex("<version>\\s*($BUILD)\\s*</version>").findAll(xml)
+            .map { it.groupValues[1] }.distinct().sortedWith(ORDER).map(::NeoForgeVersion).toList()
+        /** `-beta`, `-alpha` and `-rc` builds. */
+        fun isPrerelease(version: String): Boolean = SUFFIX.containsMatchIn(version)
+        /** The build number after `26.2.0.`, or -1. */
+        fun build(version: String): Int = version.substringBefore('-').substringAfterLast('.').toIntOrNull() ?: -1
+        /** [versions] plus [keep] (the pin, the current build), deduplicated and in [ORDER]. */
+        fun merged(versions: Iterable<String>, vararg keep: String?): List<String> = (versions + keep.filterNotNull()).filter { it.isNotBlank() }.distinct().sortedWith(ORDER)
+        /** The newest stable build in [versions], else [fallback]. */
+        fun latestStable(versions: Iterable<String>, fallback: String): String = versions.filterNot(::isPrerelease).minWithOrNull(ORDER) ?: fallback
     }
 }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,6 +39,8 @@ import com.ignacio.cofre.design.RemoteImage
 import com.ignacio.cofre.design.TextRole
 import com.ignacio.cofre.design.outline
 import com.ignacio.cofre.kit.pages.ProjectPage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * A project body or changelog, drawn natively: Markdown (Modrinth, with the inline HTML its pages mix in) as
@@ -47,14 +51,30 @@ internal fun ProjectBody(
     body: ProjectPage.Body,
     modifier: Modifier = Modifier,
 ) {
-    val blocks = remember(body) {
-        when (body) {
+    // Parsed off the main thread and remembered across pages, so opening or scrolling a long page never stalls a frame.
+    val blocks by produceState(ParsedBodies.cached(body), body) {
+        if (value == null) value = withContext(Dispatchers.Default) { ParsedBodies.parse(body) }
+    }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        blocks?.forEach { MdBlockView(it) }
+    }
+}
+
+/** The last few parsed bodies and changelogs; parsing is pure, so a cached result is always right. */
+private object ParsedBodies {
+    private val cache = object : LinkedHashMap<ProjectPage.Body, List<MdBlock>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ProjectPage.Body, List<MdBlock>>): Boolean = size > 24
+    }
+
+    fun cached(body: ProjectPage.Body): List<MdBlock>? = synchronized(cache) { cache[body] }
+
+    fun parse(body: ProjectPage.Body): List<MdBlock> {
+        cached(body)?.let { return it }
+        val blocks = when (body) {
             is ProjectPage.Body.Markdown -> Markdown.parse(body.text)
             is ProjectPage.Body.Html -> listOf(MdBlock.Html(body.text))
         }
-    }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        blocks.forEach { MdBlockView(it) }
+        return blocks.also { synchronized(cache) { cache[body] = it } }
     }
 }
 

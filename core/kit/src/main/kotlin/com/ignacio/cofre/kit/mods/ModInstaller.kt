@@ -172,11 +172,25 @@ class ModInstaller(
     private fun broken(id: String, name: String, version: String? = null): Boolean = ContentCompatibility.issue(id, name, ContentKind.Mods, version)?.severity == "broken"
     private fun broken(mod: InstalledMod): Boolean = (mod.aliases + ModIndex.key(mod.file)).any { broken(it, mod.name, mod.version) }
     private fun broken(candidate: ModCandidate): Boolean = broken(candidate.filename ?: candidate.projectId, candidate.title, candidate.version)
+    /**
+     * The Modrinth project for a requirement, trying its slugs. Definitive answers are remembered for the session:
+     * a found mod, and a slug that 404s or names something that isn't a mod. Other failures (offline) aren't, so
+     * they retry next time.
+     */
     private suspend fun project(requirement: ModRequirement): Modrinth.Project {
         if (requirement.projectId != null) return modrinth.project(requirement.projectId)
+        val cache = synchronized(slugCaches) { slugCaches.getOrPut(modrinth) { SlugCache() } }
         for (slug in requirement.slugs) {
-            try { return modrinth.project(slug) }
-            catch (failure: HttpFailure) { if (failure.status != 404) throw failure }
+            cache.found[slug]?.let { return it }
+            if (slug in cache.missing) continue
+            try {
+                val found = modrinth.project(slug)
+                if (found.projectType == "mod") { cache.found[slug] = found; return found }
+                cache.missing += slug
+            } catch (failure: HttpFailure) {
+                if (failure.status != 404) throw failure
+                cache.missing += slug
+            }
         }
         throw ModInstallFailure.MissingRequirement(requirement)
     }
@@ -193,6 +207,12 @@ class ModInstaller(
         }
     }
     companion object {
+        /** Requirement slug answers, per Modrinth client (the app shares one). */
+        private class SlugCache {
+            val found = java.util.concurrent.ConcurrentHashMap<String, Modrinth.Project>()
+            val missing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        }
+        private val slugCaches = java.util.WeakHashMap<Modrinth, SlugCache>()
         /**
          * After a kill: drops [dir]'s (a mod folder's or an instance's) unfinished installs. A jar a commit had moved to
          * backup goes back to `mods/` ([putBack]). The caller holds [InstanceStore.lock] for [dir].

@@ -87,7 +87,6 @@ fun ModsSection(
     val install by model.install.collectAsStateWithLifecycle()
     val shared by model.shared.collectAsStateWithLifecycle()
     val snapshots by model.snapshots.collectAsStateWithLifecycle()
-    val hasCurseForge by model.hasCurseForge.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
@@ -154,6 +153,8 @@ fun ModsSection(
         onOpenInstance = graph.nav::openInstance,
         onUndo = { installedModel?.undo() },
         onDismiss = { installedModel?.dismissMessage() },
+        onSearch = { installedModel?.search(it) },
+        onOpen = { row -> if (row.mod?.projectId != null) model.openInstalled(row) else installedModel?.details(row) },
     )
 
     @Composable
@@ -193,7 +194,6 @@ fun ModsSection(
                         state = browse,
                         selected = route,
                         updates = installedState?.takeIf { it.tab == InstalledTab.Mods }?.updates ?: 0,
-                        hasCurseForge = hasCurseForge,
                         onQueryChange = model.browse::setQuery,
                         onOpen = model::open,
                         onLoadMore = model.browse::loadMore,
@@ -207,6 +207,7 @@ fun ModsSection(
                         folder = folder,
                         onFolder = { picker = true },
                         inFolder = inFolder,
+                        onRetryMore = model.browse::retryMore,
                     )
                 },
                 detail = { current ->
@@ -226,6 +227,7 @@ fun ModsSection(
                                     project,
                                     onGet = { versionId -> model.get(project.state.value.summary, versionId) },
                                     onRemove = { model.remove(project.state.value.summary) },
+                                    onTurnOn = { model.turnOn(project.state.value.summary) },
                                     onOpenUrl = { runCatching { uri.openUri(it) } },
                                     onGallery = { items, index -> focus.clearFocus(); viewer = items to index },
                                 )
@@ -255,6 +257,9 @@ fun ModsSection(
                 onManage = { picker = false; model.show(ModsPage.Folders) },
                 onDismiss = { picker = false },
             )
+        }
+        installedState?.details?.let { details ->
+            LocalDetailsSheet(details, onDismiss = { installedModel?.closeDetails() })
         }
         installedState?.removal?.let { prompt ->
             RemovalSheet(prompt, onConfirm = { installedModel?.confirmRemoval(it) }, onDismiss = { installedModel?.cancelRemoval() })

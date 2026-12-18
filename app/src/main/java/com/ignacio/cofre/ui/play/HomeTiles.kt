@@ -8,6 +8,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.ignacio.cofre.design.PickerOption
+import com.ignacio.cofre.design.SearchablePickerSheet
+import com.ignacio.cofre.kit.logs.ExitReason
+import com.ignacio.cofre.ui.common.PickerRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -291,17 +300,31 @@ private fun UpdatesBadge(model: HomeModel) {
 private fun FolderPanel(graph: AppGraph, model: HomeModel) {
     val info = model.folder ?: return Note(stringResource(R.string.home_checking))
     val folder = info.folder
+    var switching by rememberSaveable { mutableStateOf(false) }
+    if (switching) {
+        // The current folder leads even when it no longer fits, so the list opens on it.
+        val choices = listOfNotNull(folder).filter { f -> info.choices.none { it.id == f.id } } + info.choices
+        SearchablePickerSheet(
+            stringResource(R.string.home_folder),
+            choices.map { PickerOption(it.id, it.name, "${it.loader.displayName} ${it.gameVersion}", badge = stringResource(R.string.build_current).takeIf { _ -> it.id == folder?.id }) },
+            folder?.id,
+            onSelect = { switching = false; if (it.id != folder?.id) model.link(it.id) },
+            onDismiss = { switching = false },
+            modifier = Modifier.testTag("home.folder.picker"),
+            searchPlaceholder = stringResource(R.string.search),
+            showSearch = choices.size > 6,
+        )
+    }
     if (model.running) Banner(stringResource(R.string.home_folder_read_only), PixelGlyph.Key, tone = Tone.Warn)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
         if (info.choices.isNotEmpty()) {
-            SelectButton(
+            PickerRow(
                 stringResource(R.string.home_folder),
-                folder?.id ?: "",
-                { if (it.isNotEmpty() && it != folder?.id) model.link(it) },
-                // The current folder leads even when it no longer fits, so the menu opens on it.
-                (if (folder == null) listOf("" to stringResource(R.string.home_no_folder)) else emptyList()) +
-                    (listOfNotNull(folder).filter { f -> info.choices.none { it.id == f.id } } + info.choices).map { it.id to it.name },
+                folder?.name ?: stringResource(R.string.home_no_folder),
+                { switching = true },
                 Modifier.weight(1f).testTag("home.folder.switch"),
+                glyph = PixelGlyph.Chest,
+                enabled = !model.running,
             )
         } else {
             Note(stringResource(R.string.home_no_fitting_folder), Modifier.weight(1f))
@@ -389,13 +412,18 @@ private fun PerformancePanel(graph: AppGraph, model: HomeModel) {
     if (!enabled) Banner(stringResource(R.string.home_perf_running), PixelGlyph.Key, tone = Tone.Warn)
     Segmented(perf.preset, { it?.let(model::setPreset) }, HomeModel.Preset.entries.map { it to stringResource(it.title) }, Modifier.fillMaxWidth().testTag("home.preset"))
     val auto = Fmt.memory(graph.launcher.heapMB(current.copy(autoMemory = true)))
-    val sizes = listOf(2048, 3072, 4096, 6144, 8192, 12288).filter { it <= graph.physicalMB * 3 / 4 }
+    val selected = if (current.autoMemory || current.memoryMB == null) 0 else current.memoryMB!!
+    // A limit set in the instance's settings (5 GB, say) stays in the list, so the button shows it, not "—".
+    val sizes = (listOf(2048, 3072, 4096, 6144, 8192, 12288).filter { it <= graph.physicalMB * 3 / 4 } + listOf(selected).filter { it > 0 })
+        .distinct().sorted()
     SectionLabel(stringResource(R.string.play_memory))
     SelectButton(
         stringResource(R.string.play_memory),
-        if (current.autoMemory || current.memoryMB == null) 0 else current.memoryMB!!,
+        selected,
         { mb -> model.setMemory(mb == 0, if (mb == 0) current.memoryMB ?: 4096 else mb) },
         listOf(0 to stringResource(R.string.home_memory_auto, auto)) + sizes.map { it to Fmt.memory(it) },
+        Modifier.testTag("home.memory"),
+        emptyFallback = if (selected > 0) Fmt.memory(selected) else stringResource(R.string.home_memory_auto, auto),
     )
     BlockSlider(
         stringResource(R.string.home_render_distance), perf.render.toFloat(), { model.setOptions(perf.copy(render = it.roundToInt())) },
@@ -468,7 +496,11 @@ private fun SessionTile(model: HomeModel, onClick: () -> Unit, modifier: Modifie
         tone = if (session?.crashed == true) Tone.Warn else Tone.Neutral,
     ) {
         session?.let {
-            if (it.crashed) Badge(stringResource(R.string.home_crashed), tone = Tone.Danger) else Badge(stringResource(R.string.home_no_errors), tone = Tone.Success)
+            when {
+                it.crashed -> Badge(stringResource(R.string.home_crashed), tone = Tone.Danger)
+                it.cleanQuit -> Badge(stringResource(R.string.home_no_errors), tone = Tone.Success)
+                else -> Badge(stringResource(R.string.home_not_saved), tone = Tone.Warn)
+            }
         }
     }
 }
@@ -486,16 +518,30 @@ private fun duration(session: Launcher.Session): String {
 }
 
 @Composable
-private fun endedText(session: Launcher.Session): String =
-    if (session.crashed) stringResource(R.string.home_ended_crash, GameExitReport(1, session.exit).title) else stringResource(R.string.home_ended_quit)
+private fun endedText(session: Launcher.Session): String = when {
+    session.crashed -> stringResource(R.string.home_ended_crash, GameExitReport(1, session.exit).title)
+    session.exit == ExitReason.ClosedFromRecents -> stringResource(R.string.home_ended_recents)
+    else -> stringResource(R.string.home_ended_quit)
+}
 
 @Composable
 private fun SessionPanel(model: HomeModel) {
     val session = model.session ?: return EmptyState(stringResource(R.string.home_never_played), stringResource(R.string.home_session_empty), PixelGlyph.Book)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Stat(duration(session), stringResource(R.string.home_played), Modifier.weight(1f))
-        Stat(stringResource(if (session.crashed) R.string.home_crashed else R.string.home_quit), stringResource(R.string.home_ended), Modifier.weight(1f), tone = if (session.crashed) Tone.Danger else Tone.Neutral)
+        val ended = when {
+            session.crashed -> R.string.home_crashed
+            session.cleanQuit -> R.string.home_quit
+            else -> R.string.home_closed
+        }
+        Stat(stringResource(ended), stringResource(R.string.home_ended), Modifier.weight(1f), tone = if (session.crashed) Tone.Danger else Tone.Neutral)
         Stat(session.quickPlay?.label ?: "—", stringResource(R.string.home_played_in), Modifier.weight(1f))
+    }
+    if (session.exit == ExitReason.ClosedFromRecents) {
+        // Not "quit normally": Android ended it from Recents, so the world may have missed its last save.
+        val report = GameExitReport(1, session.exit)
+        Banner(report.explanation, PixelGlyph.Key, Modifier.testTag("home.recents"), tone = Tone.Warn)
+        Note(report.nextStep)
     }
     if (session.crashed) {
         val report = GameExitReport(1, session.exit, session.clue, mod = session.mod)
@@ -519,15 +565,16 @@ private fun SessionPanel(model: HomeModel) {
     model.logLines?.let { lines -> LogSheet(lines, onDismiss = model::closeLog) }
 }
 
+/** latest.log in a sheet: the log takes all the height the header and Close leave, even on a short screen. */
 @Composable
 private fun LogSheet(lines: List<String>, onDismiss: () -> Unit) {
-    BlockSheet(onDismiss) {
+    BlockSheet(onDismiss, Modifier.testTag("home.log"), footer = { BlockButton(stringResource(R.string.close), onDismiss, fullWidth = false) }) {
         SheetHeader("latest.log", onDismiss)
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp)) {
             if (lines.isEmpty()) Note(stringResource(R.string.home_log_empty))
             LogView(
                 lines.map { LogLine("", "Game", it, if (GameExitReport.isError(it)) LogLevel.Error else LogLevel.Info) },
-                Modifier.fillMaxWidth().height(320.dp),
+                Modifier.fillMaxWidth().weight(1f).heightIn(min = 96.dp),
                 follow = true,
             )
         }

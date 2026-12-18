@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <link.h>
+#include <stddef.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -96,6 +97,78 @@ JNIEXPORT jint JNICALL Java_org_lwjgl_glfw_GLFW_nPollEvents(JNIEnv *env, jclass 
     queue_count -= n;
     pthread_mutex_unlock(&queue_lock);
     return n;
+}
+
+// ---- Gamepad ----------------------------------------------------------------------------------
+// GLFW joystick 0: GameActivity writes the current Android gamepad here, the shim's glfwGetGamepadState and friends
+// copy it out. Layout shared with GLFW.java (PAD_*). A controller mod reading it (glfwGetGamepadState, axes or
+// buttons) claims the pad: GameActivity's own button-to-key mapping then steps aside until the pad goes away.
+
+typedef struct {
+    int32_t connected, generation; // generation: bumped per connection, so the shim re-claims a new pad
+    uint8_t buttons[16];           // GLFW_GAMEPAD_BUTTON_* order (15 used)
+    float axes[6];                 // GLFW_GAMEPAD_AXIS_* order; Y down, triggers -1..1
+    int32_t hat;                   // GLFW_HAT_* bits
+    char name[128];
+} gamepad;
+_Static_assert(offsetof(gamepad, buttons) == 8 && offsetof(gamepad, axes) == 24 && offsetof(gamepad, hat) == 48 &&
+               offsetof(gamepad, name) == 52 && sizeof(gamepad) == 180, "GLFW.PAD_*");
+
+static gamepad pad;
+static int pad_claimed;
+static pthread_mutex_t pad_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// name == NULL: disconnected.
+JNIEXPORT void JNICALL Java_com_ignacio_cofre_runtime_GameBridge_setGamepad(
+    JNIEnv *env, jclass clazz, jbyteArray name, jbyteArray buttons, jfloatArray axes, jint hat) {
+    (void) clazz;
+    pthread_mutex_lock(&pad_lock);
+    if (!name) {
+        if (pad.connected) LOGI("[Cofre] gamepad disconnected");
+        int generation = pad.generation;
+        memset(&pad, 0, sizeof pad);
+        pad.generation = generation;
+        pad_claimed = 0;
+    } else {
+        if (!pad.connected) {
+            pad.generation++;
+            LOGI("[Cofre] gamepad connected");
+        }
+        pad.connected = 1;
+        jsize n = (*env)->GetArrayLength(env, name);
+        if (n > (jsize) sizeof pad.name - 1) n = sizeof pad.name - 1;
+        (*env)->GetByteArrayRegion(env, name, 0, n, (jbyte *) pad.name);
+        pad.name[n] = 0;
+        jsize nb = (*env)->GetArrayLength(env, buttons), na = (*env)->GetArrayLength(env, axes);
+        (*env)->GetByteArrayRegion(env, buttons, 0, nb < 16 ? nb : 16, (jbyte *) pad.buttons);
+        (*env)->GetFloatArrayRegion(env, axes, 0, na < 6 ? na : 6, pad.axes);
+        pad.hat = hat;
+    }
+    pthread_mutex_unlock(&pad_lock);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ignacio_cofre_runtime_GameBridge_gamepadClaimed(JNIEnv *env, jclass clazz) {
+    (void) env, (void) clazz;
+    pthread_mutex_lock(&pad_lock);
+    int claimed = pad_claimed;
+    pthread_mutex_unlock(&pad_lock);
+    return claimed ? JNI_TRUE : JNI_FALSE;
+}
+
+// Copies the pad into the shim's buffer; claim: a controller mod is reading it. Returns whether one is connected.
+JNIEXPORT jboolean JNICALL Java_org_lwjgl_glfw_GLFW_nGamepad(JNIEnv *env, jclass clazz, jobject buffer, jboolean claim) {
+    (void) clazz;
+    gamepad *out = (*env)->GetDirectBufferAddress(env, buffer);
+    if (!out || (*env)->GetDirectBufferCapacity(env, buffer) < (jlong) sizeof(gamepad)) return JNI_FALSE;
+    pthread_mutex_lock(&pad_lock);
+    *out = pad;
+    if (claim && pad.connected && !pad_claimed) {
+        pad_claimed = 1;
+        LOGI("[Cofre] gamepad passthrough active via=glfw");
+    }
+    jboolean connected = pad.connected ? JNI_TRUE : JNI_FALSE;
+    pthread_mutex_unlock(&pad_lock);
+    return connected;
 }
 
 // ---- Window -------------------------------------------------------------------------------------

@@ -23,6 +23,14 @@ class InstancesTest {
         assertEquals(listOf("Friends"), s.groups()); assertEquals(listOf("B", "Z"), s.list().map { it.name })
         assertEquals("hello", s.get(a.id).notes); assertTrue(s.get(a.id).favorite)
     }
+    @Test fun neoForgeBuildsAreCheckedButBetasAllowed() {
+        val s = InstanceStore(root); val a = s.create("A", loaderVersion = "26.2.0.93")
+        assertEquals("26.2.0.9-beta", s.loaderVersion(a.id, "26.2.0.9-beta").loaderVersion)
+        assertFailsWith<IllegalArgumentException> { s.loaderVersion(a.id, "21.1.1") }
+        assertFailsWith<IllegalArgumentException> { s.loaderVersion(a.id, "26.2.0.93/../x") }
+        assertFailsWith<IllegalArgumentException> { s.create("B", loaderVersion = "latest") }
+        assertEquals("26.2.0.9-beta", s.get(a.id).loaderVersion)
+    }
     @Test fun runtimeRollbackUsesSuccessfulSettings() {
         val s = InstanceStore(root); val i = s.create("A")
         s.runtime(i.id, 4096, "-Dsafe=true"); s.markLastGood(i.id); s.runtime(i.id, 8192, "-Dbad=true")
@@ -30,13 +38,13 @@ class InstancesTest {
         assertEquals(4096, restored.memoryMB); assertFalse(restored.autoMemory); assertEquals("-Dsafe=true", restored.jvmArguments)
     }
     @Test fun duplicateCopiesSettingsAndCanExcludeWorldsAndOptions() {
-        val s = InstanceStore(root); val i = s.create("A", loaderVersion = "v")
+        val s = InstanceStore(root); val i = s.create("A", loaderVersion = "26.2.0.88")
         val dir = s.directory(i); File(dir, "mods").mkdir(); File(dir, "mods/a.jar").writeText("a"); File(dir, "saves").mkdir(); File(dir, "saves/world").mkdir(); File(dir, "options.txt").writeText("lang:x")
         s.favorite(i.id, true); s.notes(i.id, "note")
         val a = s.duplicate(i.id); assertTrue(File(s.directory(a), "saves/world").exists()); assertFalse(a.favorite)
         val b = s.duplicate(i.id, "B", includeWorlds = false, includeOptions = false)
         assertFalse(File(s.directory(b), "saves").exists()); assertFalse(File(s.directory(b), "options.txt").exists())
-        assertEquals("note", b.notes); assertEquals("v", b.loaderVersion); assertTrue(File(s.directory(b), "mods/a.jar").isFile)
+        assertEquals("note", b.notes); assertEquals("26.2.0.88", b.loaderVersion); assertTrue(File(s.directory(b), "mods/a.jar").isFile)
     }
     @Test fun trashRestoreWorksAcrossStoreReload() {
         val s = InstanceStore(root); val i = s.create("A"); val token = s.trash(i.id)

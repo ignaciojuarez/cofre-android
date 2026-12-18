@@ -3,6 +3,8 @@ package com.ignacio.cofre.ui.mods
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -90,7 +94,6 @@ internal fun BrowsePane(
     state: BrowseState,
     selected: String?,
     updates: Int,
-    hasCurseForge: Boolean,
     onQueryChange: ((BrowseQuery) -> BrowseQuery) -> Unit,
     onOpen: (ProjectSummary) -> Unit,
     onLoadMore: () -> Unit,
@@ -103,8 +106,10 @@ internal fun BrowsePane(
     searchFocus: FocusRequester = remember { FocusRequester() },
     folder: FolderInfo? = null,
     onFolder: () -> Unit = {},
-    /** Modrinth project id → its update's version (null when up to date), for what's already in the folder. */
-    inFolder: Map<String, String?> = emptyMap(),
+    /** [ProjectSummary.identity] → what the folder has of it (both sources), for the row badges. */
+    inFolder: Map<String, FolderStatus> = emptyMap(),
+    /** The Retry row after a failed next page. */
+    onRetryMore: () -> Unit = {},
     /** Holds the whole pane below the title, so short screens scroll the search and tabs away with the results. */
     list: LazyListState = rememberLazyListState(),
 ) {
@@ -153,10 +158,9 @@ internal fun BrowsePane(
                             modifier = Modifier.weight(1f).focusRequester(searchFocus),
                             kind = FieldKind.Search,
                         )
-                        if (hasCurseForge) {
-                            val other = if (query.source == ProjectPage.Source.Modrinth) ProjectPage.Source.CurseForge else ProjectPage.Source.Modrinth
-                            BlockButton(sourceName(query.source) + " ⇄", { onQueryChange { it.copy(source = other) } }, size = ButtonSize.Small)
-                        }
+                        // Always there: picking CurseForge without a key shows "Add key" instead of hiding the source.
+                        val other = if (query.source == ProjectPage.Source.Modrinth) ProjectPage.Source.CurseForge else ProjectPage.Source.Modrinth
+                        BlockButton(sourceName(query.source) + " ⇄", { onQueryChange { it.copy(source = other) } }, size = ButtonSize.Small)
                         BlockButton(
                             if (query.activeFilters > 0) stringResource(R.string.mods_filters_count, query.activeFilters) else stringResource(R.string.mods_filters),
                             onFilters,
@@ -198,12 +202,19 @@ internal fun BrowsePane(
                 }
                 else -> {
                     items(state.results, key = { it.source.name + it.id }) { project ->
-                        val here = project.source == ProjectPage.Source.Modrinth && project.id in inFolder
-                        ProjectRow(project, selected = project.route == selected, onClick = { onOpen(project) }, inFolder = here, update = if (here) inFolder[project.id] else null)
+                        ProjectRow(project, selected = project.route == selected, onClick = { onOpen(project) }, status = inFolder[project.identity])
                     }
-                    if (state.loadingMore) {
-                        item(key = "more") {
+                    when {
+                        state.loadingMore -> item(key = "more") {
                             Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) { Spinner() }
+                        }
+                        state.moreError != null -> item(key = "more") {
+                            BlockRow(
+                                stringResource(R.string.mods_load_more_failed),
+                                subtitle = state.moreError,
+                                leading = { PixelIcon(PixelGlyph.Cross, size = 18.dp) },
+                                trailing = { BlockButton(stringResource(R.string.mods_retry), onRetryMore, size = ButtonSize.Small) },
+                            )
                         }
                     }
                 }
@@ -212,15 +223,14 @@ internal fun BrowsePane(
     }
 }
 
-/** One result: icon, title, summary, downloads and a Vulkan badge when the rules know it can't run. */
+/** One result: icon, title, summary, downloads, what the folder has of it, and a Vulkan badge when the rules know it can't run. */
 @Composable
 internal fun ProjectRow(
     project: ProjectSummary,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    inFolder: Boolean = false,
-    update: String? = null,
+    status: FolderStatus? = null,
 ) {
     val issue = remember(project) { project.issue }
     BlockRow(
@@ -235,8 +245,10 @@ internal fun ProjectRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     project.downloads?.let { Meta("↓ " + count(it)) }
                     when {
-                        update != null -> Badge(stringResource(R.string.mods_update_badge, VersionLabel.clean(update)), tone = Tone.Accent)
-                        inFolder -> Badge(stringResource(R.string.mods_in_folder), tone = Tone.Success)
+                        status == null -> Unit
+                        status.update != null -> Badge(stringResource(R.string.mods_update_badge, VersionLabel.clean(status.update)), tone = Tone.Accent)
+                        !status.enabled -> Badge(stringResource(R.string.mods_off))
+                        else -> Badge(stringResource(R.string.mods_in_folder), tone = Tone.Success)
                     }
                     issue?.let { Badge(it.badge, tone = it.tone) }
                 }
@@ -299,10 +311,13 @@ internal fun FiltersSheet(
 ) {
     BlockSheet(onDismiss, modifier, hugsContent = true) {
         SheetHeader(stringResource(R.string.mods_filters_title, kindName(query.kind)), onDismiss)
-        FiltersContent(query, onQueryChange, onDismiss)
+        // Many categories don't fit a short landscape screen: the body scrolls.
+        val scroll = rememberScrollState()
+        FiltersContent(query, onQueryChange, onDismiss, Modifier.pageScroll(scroll).verticalScroll(scroll))
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FiltersContent(
     query: BrowseQuery,
@@ -325,21 +340,42 @@ internal fun FiltersContent(
                 onSelect = { sort -> onQueryChange(query.copy(filters = filters.copy(sort = sort))) },
                 options = Sorts.map { (id, label) -> id to stringResource(label) },
             )
+            if (query.kind == ContentKind.Mods || query.kind == ContentKind.Modpacks) {
+                ToggleRow(
+                    stringResource(R.string.mods_client_side),
+                    checked = filters.clientSide,
+                    onCheckedChange = { on -> onQueryChange(query.copy(filters = filters.copy(clientSide = on))) },
+                    subtitle = stringResource(R.string.mods_client_side_detail),
+                )
+            }
             val categories = ProjectFilters.categoryIds(query.kind)
             if (categories.isNotEmpty()) {
                 SectionLabel(stringResource(R.string.mods_categories))
-                categories.chunked(4).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        row.forEach { id ->
-                            Chip(
-                                ProjectFilters.categoryLabel(id),
-                                selected = id in filters.categories,
-                                onSelectedChange = { on ->
-                                    val next = if (on) filters.categories + id else filters.categories - id
-                                    onQueryChange(query.copy(filters = filters.copy(categories = next)))
-                                },
-                            )
-                        }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    categories.forEach { id ->
+                        Chip(
+                            ProjectFilters.categoryLabel(id),
+                            selected = id in filters.categories,
+                            onSelectedChange = { on ->
+                                val next = if (on) filters.categories + id else filters.categories - id
+                                onQueryChange(query.copy(filters = filters.copy(categories = next)))
+                            },
+                        )
+                    }
+                }
+            }
+            if (query.kind == ContentKind.ResourcePacks) {
+                SectionLabel(stringResource(R.string.mods_resolution))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ProjectFilters.RESOLUTIONS.forEach { id ->
+                        Chip(
+                            id,
+                            selected = id in filters.resolutions,
+                            onSelectedChange = { on ->
+                                val next = if (on) filters.resolutions + id else filters.resolutions - id
+                                onQueryChange(query.copy(filters = filters.copy(resolutions = next)))
+                            },
+                        )
                     }
                 }
             }
@@ -357,6 +393,8 @@ private fun filterSummary(query: BrowseQuery): String {
         add(if (query.fitsInstance) stringResource(R.string.mods_from_folder, query.game, query.loader.displayName) else stringResource(R.string.mods_any_version))
         Sorts.firstOrNull { it.first == query.filters.sort }?.let { add(stringResource(it.second)) }
         query.filters.categories.sorted().forEach { add(ProjectFilters.categoryLabel(it)) }
+        if (query.filters.clientSide) add(stringResource(R.string.mods_client_side))
+        query.filters.resolutions.sortedBy { ProjectFilters.RESOLUTIONS.indexOf(it) }.forEach { add(it) }
     }
     return parts.joinToString(" · ")
 }

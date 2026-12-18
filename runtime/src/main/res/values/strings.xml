@@ -3,4 +3,45 @@
     <!-- The NeoForge install's foreground-service notification. -->
     <string name="installer_channel">Installs</string>
     <string name="installer_title">Installing NeoForge</string>
+    <!-- The in-game touch overlay (TouchOverlay.kt). Action labels follow Bedrock's touch buttons. -->
+    <string name="touch_edit">Edit controls</string>
+    <string name="touch_hide">Hide controls</string>
+    <string name="touch_show">Show controls</string>
+    <string name="touch_reset">Reset</string>
+    <string name="touch_done">Done</string>
+    <string name="touch_size">Size</string>
+    <string name="touch_opacity">Opacity</string>
+    <string name="touch_fade_on">Fade: on</string>
+    <string name="touch_fade_off">Fade: off</string>
+    <string name="touch_buttons_on">Buttons: on</string>
+    <string name="touch_buttons_off">Buttons: off</string>
+    <string name="touch_drag_hint">Drag a control to move it, pinch to resize</string>
+    <string name="touch_control_stick">Move</string>
+    <string name="touch_control_jump">Jump</string>
+    <string name="touch_control_sneak">Sneak</string>
+    <string name="touch_control_inventory">Inventory</string>
+    <string name="touch_control_chat">Chat</string>
+    <string name="touch_control_pause">Pause</string>
+    <string name="touch_attack">Attack</string>
+    <string name="touch_break">Break</string>
+    <string name="touch_use">Use</string>
+    <string name="touch_place">Place</string>
+    <string name="touch_eat">Eat</string>
+    <string name="touch_drink">Drink</string>
+    <string name="touch_open">Open</string>
+    <string name="touch_sleep">Sleep</string>
+    <string name="touch_shoot">Shoot</string>
+    <string name="touch_block">Block</string>
+    <string name="touch_throw">Throw</string>
+    <string name="touch_trade">Trade</string>
+    <string name="touch_ride">Ride</string>
+    <string name="touch_feed">Feed</string>
+    <string name="touch_leash">Leash</string>
+    <string name="touch_name">Name</string>
+    <string name="touch_shear">Shear</string>
+    <string name="touch_milk">Milk</string>
+    <string name="touch_ignite">Ignite</string>
+    <string name="touch_brush">Brush</string>
+    <string name="touch_sit">Sit</string>
+    <string name="touch_equip">Equip</string>
 </resources>

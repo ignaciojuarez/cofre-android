@@ -6,12 +6,29 @@ import android.os.Bundle
 import com.ignacio.cofre.CofreApp
 import com.ignacio.cofre.MainActivity
 
-/** Receives Microsoft's `cofre://auth` redirect, hands the code to [Accounts], and returns to Cofre. */
+/**
+ * Receives Microsoft's redirect (`ms-xal-<id>://auth` or `cofre://auth`), hands it to [Accounts], and returns to
+ * Cofre. Only a VIEW of this build's redirect brings Cofre forward; anything else just closes.
+ */
 class AuthRedirectActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        intent?.data?.let { (application as CofreApp).graph.accounts.complete(it) }
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        handle(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent?) {
+        val accounts = (application as CofreApp).graph.accounts
+        val uri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data
+        if (uri != null && accounts.isCallback(uri)) {
+            accounts.complete(uri)
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
         finish()
     }
 }

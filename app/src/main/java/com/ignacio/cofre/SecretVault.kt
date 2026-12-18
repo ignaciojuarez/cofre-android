@@ -28,8 +28,19 @@ class SecretVault(private val file: File, private val key: () -> SecretKey = ::k
         try { load()[name] } catch (_: GeneralSecurityException) { null } // transient: try again next time
     }
 
-    fun set(name: String, value: String?) = synchronized(lock) {
-        write(if (value == null) load() - name else load() + (name to value))
+    fun set(name: String, value: String?) = setAll(mapOf(name to value))
+
+    /** Writes every entry in one encrypted file write: all land or none do. A null value removes its entry. */
+    fun setAll(values: Map<String, String?>) = synchronized(lock) {
+        val map = load().toMutableMap()
+        values.forEach { (name, value) -> if (value == null) map.remove(name) else map[name] = value }
+        write(map)
+    }
+
+    /** Reads and removes [name] in one step, so only one caller ever gets a one-time value. */
+    fun take(name: String): String? = synchronized(lock) {
+        val map = load()
+        map[name]?.also { write(map - name) }
     }
 
     /** Removes every entry whose name starts with [prefix]. */

@@ -99,6 +99,32 @@ class BrowseModelTest {
         assertEquals(3, browse.state.value.results.size)
     }
 
+    @Test fun theNextPageStartsAfterEveryRowTheProviderSentEvenDuplicates() = runTest {
+        val offsets = mutableListOf<Int>()
+        // The provider repeats one hit across pages: rows shown drop it, the offset doesn't.
+        val browse = model { _, offset, limit -> offsets += offset; hits("p", offset, limit - 1) + hits("p", 0, 1) }
+        advanceUntilIdle()
+        browse.loadMore(); advanceUntilIdle()
+        browse.loadMore(); advanceUntilIdle()
+        assertEquals(listOf(0, 3, 6), offsets)
+        assertEquals(browse.state.value.results.map { it.id }.distinct(), browse.state.value.results.map { it.id })
+    }
+
+    @Test fun aFailedNextPageShowsRetryInsteadOfLoopingAndRetryLoadsIt() = runTest {
+        var fail = true
+        val browse = model { q, offset, limit -> if (offset > 0 && fail) throw java.io.IOException("offline") else hits(q.text, offset, limit) }
+        advanceUntilIdle()
+        browse.loadMore(); advanceUntilIdle()
+        assertEquals("offline", browse.state.value.moreError)
+        assertNull(browse.state.value.error, "the list stays; only the next page failed")
+        browse.loadMore(); advanceUntilIdle()
+        assertEquals(3, browse.state.value.results.size, "scrolling doesn't retry by itself")
+        fail = false
+        browse.retryMore(); advanceUntilIdle()
+        assertNull(browse.state.value.moreError)
+        assertEquals(6, browse.state.value.results.size)
+    }
+
     @Test fun curseForgeWithoutAKeyNeverSearches() = runTest {
         var calls = 0
         val browse = model(sourceReady = { it.source == ProjectPage.Source.Modrinth }) { q, _, _ -> calls++; hits(q.text, 0, 3) }

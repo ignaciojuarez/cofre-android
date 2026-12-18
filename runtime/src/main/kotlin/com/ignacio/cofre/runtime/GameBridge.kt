@@ -138,6 +138,12 @@ internal object GameBridge {
 
     @JvmStatic external fun pushEvent(type: Int, i0: Int, i1: Int, i2: Int, i3: Int, d0: Double, d1: Double)
 
+    /** The current gamepad for the GLFW shim's joystick 0 ([PadState] layout); [name] null: none connected. */
+    @JvmStatic external fun setGamepad(name: ByteArray?, buttons: ByteArray, axes: FloatArray, hat: Int)
+
+    /** A controller mod has read the pad through GLFW: the built-in mapping steps aside. */
+    @JvmStatic external fun gamepadClaimed(): Boolean
+
     /** The SurfaceView's surface, or null once it's destroyed. Never used with EGL. */
     @JvmStatic external fun setSurface(surface: Surface?, width: Int, height: Int)
 
