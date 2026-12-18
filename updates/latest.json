@@ -1,10 +1,10 @@
 {
-  "versionCode": 3,
-  "versionName": "0.1.0-alpha.2",
-  "tag": "v0.1.0-alpha.2",
-  "apk": "https://github.com/ignaciojuarez/cofre-android/releases/download/v0.1.0-alpha.2/Cofre-v0.1.0-alpha.2.apk",
-  "size": 50988376,
-  "sha256": "6f5f4d13796d9f2ecae364c6d4428fc43f3ac3e42f6ad96c5b54ea7488a09e10",
+  "versionCode": 4,
+  "versionName": "0.1.0-alpha.3",
+  "tag": "v0.1.0-alpha.3",
+  "apk": "https://github.com/ignaciojuarez/cofre-android/releases/download/v0.1.0-alpha.3/Cofre-v0.1.0-alpha.3.apk",
+  "size": 51225352,
+  "sha256": "abeeda99a619b799db0f21d8b3cbb44eae3bd816afe3537807d3c3ae8459f6a8",
   "minSdk": 28,
-  "notes": "Fixes:\n- Tapping \"Back to Game\" no longer leaves the attack button held.\n- Shared crash reports hide your player name in every file.\n- Smoother screens: network replies no longer load on the main thread.\n- Play uses an instance's latest memory and settings.\n- Opening a second modpack no longer cancels the one installing.\n- Editing an instance's name, group and notes together keeps every change.\n- Instances can't be deleted while their game runs; deleted folders stay deleted.\n- Backups over 2 GB restore, and big packs scan their mods faster.\n- Updating a turned-off mod keeps it off.\n- Sign-in no longer gets stuck, and says so when no web browser is installed."
+  "notes": "New:\n- Microsoft sign-in now works out of the box using Cofre iOS's Live sign-in flow, with cleaner error messages, browser fallback, and separate Add account / Sign in again flows.\n- New Instance now opens a clean Handheld 26.2 vs Custom chooser, and NeoForge 26.2 builds use a searchable, scrollable picker with Recommended and Latest at the top and betas hidden by default.\n- Dropdown menus and sheets now scroll and swipe smoothly on landscape screens, with pinned action footers.\n- Bundled Cofre Touch 2.1.0 (NeoForge 26.2) with an in-game Bedrock touch overlay, layout editor, and GLFW gamepad passthrough for controller mods.\n\nMods and fixes:\n- CurseForge now searches the right content category, scopes NeoForge to mods and modpacks, and stays selectable in Browse so you can add a key directly.\n- Mod updates are now channel-aware across Home, Installed and mod pages so a beta never hides a newer stable release, and explicit version picks install the exact build with dependency previews and changelogs.\n- Added name search and local JAR details in Installed, batched OpenGL scans and cached lookups for faster loading, and surfaced active and queued installs in Downloads.\n- Wrapped instance and Play badges, added quick instance actions, Worlds/Servers shortcuts on Play, support report previews in Settings, and cleaner Recents vs Quit handling."
 }
